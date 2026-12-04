@@ -1,0 +1,868 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>스마트 수업 포트폴리오 관리 시스템</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Pretendard:wght@400;600;700&display=swap');
+        body { font-family: 'Pretendard', sans-serif; background-color: #f8fafc; background-size: cover; background-position: center; background-attachment: fixed; }
+        .gallery-grid { display: grid; grid-template-columns: repeat(1, minmax(0, 1fr)); }
+        @media (min-width: 640px) { .gallery-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+        @media (min-width: 1024px) { .gallery-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+        .smooth-transition { transition: all 0.3s ease; }
+        .zoomable-image { transition: transform 0.1s linear; transform-origin: center center; cursor: grab; user-select: none; }
+        .zoomable-image:active { cursor: grabbing; }
+        .category-tab.active { border-bottom: 3px solid; font-weight: bold; }
+        .bg-overlay { background-color: rgba(255, 255, 255, 0.85); min-height: calc(100vh - 4rem); }
+        .subject-btn.active { background-color: #4f46e5; color: #ffffff; border-color: #4f46e5; box-shadow: 0 4px 6px -1px rgba(79, 70, 229, 0.3); }
+        .hide-scrollbar::-webkit-scrollbar { display: none; }
+        .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        @media print {
+    /* 1. 기본 페이지 설정 (A4 세로 고정) */
+    @page {
+        size: A4 portrait;
+        margin: 12mm 15mm 12mm 15mm; /* 상하좌우 적절한 여백 */
+    }
+
+    html, body {
+        background: white !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        width: 100% !important;
+        height: auto !important;
+        overflow: visible !important;
+    }
+
+    /* 2. 모달 외 모든 화면 요소 숨김 */
+    body > *:not(#modal-student-archive) {
+        display: none !important;
+    }
+
+    /* 3. 모달 컨테이너 인쇄용 해제 */
+    #modal-student-archive {
+        position: static !important;
+        display: block !important;
+        background: white !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        width: 100% !important;
+        height: auto !important;
+        max-height: none !important;
+        overflow: visible !important;
+        box-shadow: none !important;
+    }
+
+    #modal-student-archive > div {
+        max-height: none !important;
+        height: auto !important;
+        border: none !important;
+        box-shadow: none !important;
+        overflow: visible !important;
+        border-radius: 0 !important;
+    }
+
+    #archive-modal-content {
+        overflow: visible !important;
+        height: auto !important;
+        max-height: none !important;
+        padding: 0 !important;
+        background: white !important;
+        display: block !important;
+    }
+
+    /* 4. 헤더 및 인쇄 불필요 요소 숨김 */
+    .no-print {
+        display: none !important;
+    }
+
+    /* 5. ⭐️ 카드 1개당 A4 1페이지 고정 정렬 */
+    .print-card {
+        page-break-inside: avoid !important;
+        break-inside: avoid !important;
+        page-break-after: always !important; /* 카드 하나가 끝나면 무조건 다음 장으로 넘김 */
+        break-after: page !important;
+        margin-bottom: 0 !important;
+        padding: 20px !important;
+        border: 1px solid #cbd5e1 !important;
+        border-radius: 16px !important;
+        box-shadow: none !important;
+        box-sizing: border-box !important;
+        background: white !important;
+    }
+
+    /* 6. 사진 및 텍스트 원본 크기 유지 및 또렷한 가독성 보장 */
+    .print-card img {
+        max-height: 220px !important; /* 사진이 시원하게 보이도록 크기 확보 */
+        object-fit: contain !important;
+        border-radius: 10px !important;
+    }
+
+    /* 첫 번째 상단 요약 헤더 도 1페이지 상단에 깔끔하게 배치 */
+    #archive-modal-content > div:first-child {
+        padding: 15px !important;
+        margin-bottom: 20px !important;
+        border-width: 1px !important;
+    }
+}
+    </style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Jua&family=Gowun+Dodum&display=swap" rel="stylesheet">
+<style id="crayon-theme">
+:root{
+  --ink:#5a4a6b; --line:#9b86b8; --cream:#fff8ee; --paper:#fffdf8;
+  --pink:#ffc9d9; --peach:#ffdcbc; --butter:#ffeaa0; --mint:#c2efd9; --sky:#c3e5f8; --lav:#d9cbf6;
+}
+@media screen{
+  body{font-family:'Gowun Dodum','Pretendard',sans-serif; color:var(--ink);}
+  h1,h2,h3,h4,.font-bold,.font-semibold,.crayon-btn{font-family:'Jua','Gowun Dodum',sans-serif !important; font-weight:400 !important;}
+  .text-slate-700,.text-slate-800,.text-slate-900{color:var(--ink) !important;}
+
+  /* 종이 + 크레용 결 질감 */
+  body::after{
+    content:""; position:fixed; inset:0; pointer-events:none; z-index:9998; opacity:.55; mix-blend-mode:multiply;
+    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .55  0 0 0 0 .45  0 0 0 0 .65  0 0 0 .22 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  }
+  .bg-overlay{
+    background:
+      radial-gradient(circle at 8% 12%, rgba(255,201,217,.55) 0 120px, transparent 121px),
+      radial-gradient(circle at 94% 8%, rgba(195,229,248,.6) 0 150px, transparent 151px),
+      radial-gradient(circle at 90% 85%, rgba(255,234,160,.5) 0 130px, transparent 131px),
+      radial-gradient(circle at 4% 90%, rgba(194,239,217,.55) 0 140px, transparent 141px),
+      var(--cream) !important;
+    background-attachment:fixed !important;
+  }
+
+  /* 상단바 */
+  #main-nav{background-color:var(--pink) !important; color:var(--ink); border-bottom:3px dashed var(--line); box-shadow:0 4px 0 rgba(155,134,184,.18) !important;}
+  #main-nav .text-white,#main-nav #nav-title{color:var(--ink) !important;}
+  #nav-title{font-family:'Jua'; font-size:1.5rem;}
+
+  /* 유기적인 둥근 모서리 */
+  body .rounded-lg{border-radius:14px 10px 16px 10px / 10px 16px 10px 14px !important;}
+  body .rounded-xl{border-radius:22px 16px 24px 16px / 16px 24px 16px 22px !important;}
+  body .rounded-2xl,body .rounded-3xl{border-radius:30px 22px 34px 24px / 24px 34px 22px 30px !important;}
+
+  /* 부드러운 그림자 */
+  .shadow,.shadow-sm,.shadow-md,.shadow-lg,.shadow-xl,.shadow-2xl{
+    box-shadow:3px 4px 0 rgba(155,134,184,.22), 0 10px 22px rgba(190,170,215,.25) !important;
+  }
+  .bg-white{background-color:var(--paper) !important;}
+  .bg-slate-50{background-color:#fbf6ff !important;}
+  .bg-slate-100{background-color:#f5eefc !important;}
+  .border-slate-100,.border-slate-200,.border-slate-300{border-color:#e2d6f2 !important;}
+  .view-section > .bg-white, .view-section.bg-white{border:2px solid #e2d6f2;}
+
+  /* 입력 */
+  input:not([type=color]):not([type=file]):not([type=hidden]),textarea,select:not(#detail-cat-select){
+    background-color:#fffefb !important; border:2px solid #d8caee !important; color:var(--ink);
+  }
+  input:focus,textarea:focus,select:focus{outline:none !important; border-color:var(--line) !important; box-shadow:0 0 0 4px rgba(217,203,246,.6) !important;}
+
+  /* 파스텔 크레용 버튼 */
+  button[class*="bg-indigo-6"],button[class*="bg-indigo-7"]{--b:var(--lav);}
+  button[class*="bg-emerald-6"]{--b:var(--mint);}
+  button[class*="bg-amber-5"]{--b:var(--butter);}
+  button[class*="bg-purple-6"]{--b:#ebc9f5;}
+  button[class*="bg-blue-6"]{--b:var(--sky);}
+  button[class*="bg-fuchsia-6"]{--b:#ffc4e8;}
+  button[class*="bg-rose-5"]{--b:var(--pink);}
+  button[class*="bg-slate-7"],button[class*="bg-slate-8"]{--b:#cfc6e6;}
+  .crayon-btn.c-butter{--b:var(--butter);} .crayon-btn.c-lav{--b:var(--lav);}
+  .crayon-btn.c-mint{--b:var(--mint);} .crayon-btn.c-pink{--b:var(--pink);}
+
+  button[class*="bg-indigo-6"],button[class*="bg-indigo-7"],button[class*="bg-emerald-6"],button[class*="bg-amber-5"],
+  button[class*="bg-purple-6"],button[class*="bg-blue-6"],button[class*="bg-fuchsia-6"],button[class*="bg-rose-5"],
+  button[class*="bg-slate-7"],button[class*="bg-slate-8"],.crayon-btn{
+    background-color:var(--b) !important; color:var(--ink) !important;
+    border:2px solid var(--line) !important; box-shadow:3px 3px 0 var(--line) !important;
+    transition:translate .15s, rotate .15s, filter .15s;
+  }
+  button[class*="bg-indigo-6"]:hover,button[class*="bg-indigo-7"]:hover,button[class*="bg-emerald-6"]:hover,button[class*="bg-amber-5"]:hover,
+  button[class*="bg-purple-6"]:hover,button[class*="bg-blue-6"]:hover,button[class*="bg-fuchsia-6"]:hover,button[class*="bg-rose-5"]:hover,
+  button[class*="bg-slate-7"]:hover,button[class*="bg-slate-8"]:hover,.crayon-btn:hover{
+    background-color:var(--b) !important; filter:brightness(.96) saturate(1.15); translate:0 -2px; rotate:-1deg;
+  }
+  .bg-slate-800.text-white,.bg-indigo-900.text-white{background-color:var(--lav) !important; color:var(--ink) !important;}
+  .bg-slate-800 .text-slate-300,.bg-indigo-900 .text-slate-300{color:var(--ink) !important;}
+  .crayon-btn{display:inline-flex; align-items:center; gap:.45rem; padding:.7rem 1.3rem; border-radius:22px 16px 24px 16px / 16px 24px 16px 22px; font-size:1.05rem; cursor:pointer;}
+
+  /* 탭 */
+  #category-tabs{border-bottom:3px dashed #d8caee !important; padding-bottom:.7rem; margin-bottom:1.5rem;}
+  .category-tab{font-family:'Jua'; font-size:1.05rem; padding:.3rem .9rem !important; margin:0 .2rem !important; border-radius:999px; border:2px dashed transparent;}
+  .category-tab.active{border:2px solid var(--line) !important; background:var(--butter); color:var(--ink) !important; box-shadow:2px 2px 0 var(--line);}
+
+  /* 과목 버튼 */
+  .subject-btn{border:2px dashed #cbbde6 !important; background:var(--paper) !important; color:var(--ink) !important; border-radius:999px !important;}
+  .subject-btn.active{background:var(--butter) !important; border:2px solid var(--line) !important; box-shadow:2px 2px 0 var(--line) !important;}
+
+  /* 수업 카드 (테이프 붙인 폴라로이드 느낌) */
+  #portfolio-list > div{border:2px solid #e2d6f2; rotate:0deg; transition:rotate .2s, translate .2s, box-shadow .2s;}
+  #portfolio-list > div:nth-child(3n+1){rotate:-.7deg;}
+  #portfolio-list > div:nth-child(3n+2){rotate:.6deg;}
+  #portfolio-list > div:hover{rotate:0deg;}
+  #portfolio-list > div::before{
+    content:""; position:absolute; top:6px; left:50%; width:72px; height:18px; translate:-50% 0; rotate:-3deg;
+    background:rgba(255,234,160,.85); border-radius:3px; z-index:20; box-shadow:0 1px 0 rgba(0,0,0,.06);
+  }
+  #portfolio-list .absolute.top-0.left-0{background-color:#ffb3c9 !important; color:var(--ink) !important;}
+  #portfolio-list .absolute.top-0.right-0{filter:saturate(.55) brightness(1.3); color:var(--ink) !important;}
+
+  /* 히어로 */
+  .hero-wrap{display:grid; grid-template-columns:1.1fr .9fr; gap:2rem; align-items:center; padding:1rem .5rem 2.5rem;}
+  @media (max-width:768px){.hero-wrap{grid-template-columns:1fr;}}
+  .sticker{display:inline-block; background:var(--butter); border:2px solid var(--line); padding:.25rem .9rem; border-radius:999px; font-family:'Jua'; rotate:-2deg; box-shadow:2px 3px 0 var(--line); font-size:.95rem;}
+  .hero-title{font-family:'Jua'; font-size:clamp(2rem,5vw,3.4rem); line-height:1.2; margin:.9rem 0 .6rem; color:var(--ink); position:relative; display:inline-block; isolation:isolate;}
+  .hero-title::after,.section-title::after{
+    content:""; position:absolute; left:0; right:0; bottom:-.1em; height:.45em; z-index:-1;
+    background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 12' preserveAspectRatio='none'><path d='M2 7 Q 20 1 40 7 T 80 6 T 120 7 T 160 5 T 198 7' fill='none' stroke='%23ffb3c9' stroke-width='5' stroke-linecap='round'/></svg>") center/100% 100% no-repeat;
+  }
+  .hero-sub{font-size:1.1rem; line-height:1.7; margin-bottom:1.4rem; max-width:34rem;}
+  .hero-actions{display:flex; flex-wrap:wrap; gap:.8rem;}
+  .hero-art svg{width:100%; height:auto; filter:url(#crayon-rough);}
+
+  /* 섹션 공통 */
+  .section-title{font-family:'Jua'; font-size:1.8rem; color:var(--ink); position:relative; display:inline-block; isolation:isolate; margin:0;}
+  .section-head{text-align:center; margin:2.5rem 0 1.5rem;}
+  .section-head p{margin-top:.6rem; font-size:1rem;}
+  .svc-grid{display:grid; grid-template-columns:repeat(3,1fr); gap:1.4rem; margin-bottom:2.5rem;}
+  @media (max-width:768px){.svc-grid{grid-template-columns:1fr;}}
+  .svc-card{background:var(--paper); border:2px solid var(--line); padding:1.4rem; text-align:center; border-radius:30px 22px 34px 24px / 24px 34px 22px 30px; box-shadow:5px 6px 0 rgba(155,134,184,.35);}
+  .svc-card:nth-child(1){background:#fff1f5; rotate:-.8deg;}
+  .svc-card:nth-child(2){background:#effbf5; rotate:.6deg;}
+  .svc-card:nth-child(3){background:#fffbe6; rotate:-.5deg;}
+  .svc-card h3{font-size:1.25rem; margin:.6rem 0 .3rem;}
+  .svc-card p{font-size:.95rem; line-height:1.6;}
+  .svc-card svg{width:84px; height:84px; margin:0 auto;}
+
+  /* 3단계 프로세스 */
+  .process-row{display:flex; align-items:stretch; justify-content:center; gap:.5rem; flex-wrap:wrap; margin-bottom:2.5rem;}
+  .step-card{flex:1 1 220px; max-width:290px; background:var(--paper); border:2px solid var(--line); padding:1.3rem 1.2rem; text-align:center; position:relative; border-radius:28px 20px 32px 22px / 22px 32px 20px 28px; box-shadow:4px 5px 0 rgba(155,134,184,.3);}
+  .step-no{position:absolute; top:-18px; left:-10px; width:44px; height:44px; border-radius:50%; background:var(--butter); border:2px solid var(--line); font-family:'Jua'; font-size:1.4rem; display:flex; align-items:center; justify-content:center; rotate:-6deg; box-shadow:2px 2px 0 var(--line);}
+  .step-card .tag{font-size:.8rem; color:var(--line); font-family:'Jua';}
+  .step-card h3{font-size:1.3rem; margin:.2rem 0 .4rem;}
+  .step-card p{font-size:.95rem; line-height:1.6;}
+  .step-card .ic{width:64px; height:64px; border-radius:50%; margin:.4rem auto .6rem; display:flex; align-items:center; justify-content:center; font-size:1.6rem; border:2px dashed var(--line);}
+  .sketch-arrow{width:90px; height:44px; align-self:center; filter:url(#crayon-rough);}
+  @media (max-width:900px){.sketch-arrow{display:none;}}
+
+  /* 푸터 */
+  .crayon-footer{margin-top:2rem; padding:2.2rem 1.5rem; text-align:center; background:var(--pink); border:3px dashed var(--line); border-radius:36px 26px 40px 28px / 28px 40px 26px 36px; box-shadow:5px 6px 0 rgba(155,134,184,.3);}
+  .crayon-footer .big{font-family:'Jua'; font-size:1.9rem;}
+  .crayon-footer p{margin:.5rem 0 1.2rem;}
+  .crayon-footer .btns{display:flex; flex-wrap:wrap; gap:.7rem; justify-content:center; margin-bottom:1rem;}
+  .crayon-footer small{opacity:.75;}
+}
+</style>
+
+</head>
+<body id="app-body">
+    <!-- 🔐 로그인 / 안내 화면 -->
+    <div id="login-gate" class="fixed inset-0 z-[90] flex items-center justify-center p-6" style="background:#fff8ee">
+        <div class="bg-white rounded-3xl shadow-2xl border-2 p-8 max-w-md w-full text-center">
+            <i class="fa-solid fa-graduation-cap text-5xl text-amber-400 mb-4"></i>
+            <h2 class="text-2xl font-bold mb-3">스마트 수업 포트폴리오</h2>
+            <p id="gate-msg" class="text-slate-600 whitespace-pre-line mb-6">불러오는 중입니다...</p>
+            <button id="gate-btn" class="hidden w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-xl shadow"></button>
+        </div>
+    </div>
+    <nav id="main-nav" class="text-white shadow-md sticky top-0 z-40" style="background-color: #312e81;">
+        <div class="max-w-7xl mx-auto px-4">
+            <div class="flex items-center justify-between h-16">
+                <div class="flex items-center space-x-3 cursor-pointer" onclick="routeTo('dashboard')">
+                    <i class="fa-solid fa-graduation-cap text-2xl text-amber-400"></i>
+                    <span id="nav-title" class="text-xl font-bold tracking-tight">EduPortfolioHub</span>
+                </div>
+               <div id="nav-buttons" class="flex items-center space-x-3">
+    <!-- 1. 기존 새 등록 버튼 -->
+    <button onclick="openNewClassModal()" class="bg-amber-500 hover:bg-amber-600 text-indigo-950 px-4 py-2 rounded-md text-sm font-bold shadow-sm smooth-transition">
+        <i class="fa-solid fa-plus mr-1"></i> 새 등록
+    </button>
+
+    <!-- 2. ✨ 새로 추가되는 [학생별 모아보기] 버튼 -->
+    <button onclick="openStudentArchiveModal()" class="bg-indigo-600 hover:bg-indigo-700 text-white border border-indigo-400 px-3 py-2 rounded-md text-sm font-bold shadow-sm smooth-transition">
+        <i class="fa-solid fa-user-check mr-1 text-amber-400"></i> 학생별 모아보기
+    </button>
+
+    <!-- 3. 기존 설정 버튼 -->
+    <button onclick="routeTo('settings')" class="text-white hover:text-amber-400 text-xl px-2 py-1 transition-colors"><i class="fa-solid fa-gear"></i></button>
+</div>
+            </div>
+        </div>
+    </nav>
+
+    <div class="bg-overlay">
+        <main class="flex-grow max-w-7xl w-full mx-auto px-4 py-8 relative">
+            <!-- 1. 대시보드 뷰 -->
+            <div id="view-dashboard" class="view-section">
+<!-- 🖍️ 크레용 질감 필터 -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="crayon-rough" x="-5%" y="-5%" width="110%" height="110%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves="2" seed="4" result="n"/>
+    <feDisplacementMap in="SourceGraphic" in2="n" scale="3.2"/>
+  </filter>
+</svg>
+
+<!-- 🌈 HERO -->
+<section class="hero-wrap">
+  <div>
+    <span class="sticker">✏️ 오늘의 수업, 알록달록 기록해요</span>
+    <h1 class="hero-title">우리 반의 하루를<br>그림책처럼 모아요</h1>
+    <p class="hero-sub">수업 사진과 아이들의 소감, 친구들의 칭찬 한 줄까지.<br>스마트폰으로 찰칵 찍고, QR로 모으고, 학기말엔 한 권의 포트폴리오로 만들어 보세요.</p>
+    <div class="hero-actions">
+      <button type="button" onclick="openNewClassModal()" class="crayon-btn c-butter"><i class="fa-solid fa-plus"></i> 새 수업 등록하기</button>
+      <button type="button" onclick="openStudentArchiveModal()" class="crayon-btn c-lav"><i class="fa-solid fa-user-check"></i> 학생별 모아보기</button>
+    </div>
+  </div>
+  <div class="hero-art">
+    <svg viewBox="0 0 420 340" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="#7a6598" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+      <!-- 해 -->
+      <circle cx="338" cy="68" r="34" fill="#ffeaa0"/>
+      <path d="M338 16v14M338 106v14M286 68h14M376 68h14M301 31l10 10M365 95l10 10M375 31l-10 10M311 95l-10 10"/>
+      <!-- 구름 -->
+      <path d="M58 92c-20 0-28-26-8-34 4-20 34-22 42-6 20-6 34 14 22 28-6 8-14 12-24 12z" fill="#c3e5f8"/>
+      <!-- 책 -->
+      <path d="M70 250 L210 226 L350 250 L350 300 L210 276 L70 300 Z" fill="#fff1f5"/>
+      <path d="M210 226 V276"/>
+      <path d="M95 252 L190 236 M95 266 L190 250 M230 236 L325 252 M230 250 L325 266" stroke="#d8caee"/>
+      <!-- 카메라 -->
+      <rect x="120" y="120" width="150" height="104" rx="22" fill="#d9cbf6" transform="rotate(-6 195 172)"/>
+      <circle cx="195" cy="172" r="30" fill="#fffdf8" transform="rotate(-6 195 172)"/>
+      <circle cx="195" cy="172" r="16" fill="#c3e5f8" transform="rotate(-6 195 172)"/>
+      <rect x="150" y="104" width="40" height="22" rx="8" fill="#ffc9d9" transform="rotate(-6 170 115)"/>
+      <circle cx="244" cy="142" r="5" fill="#ffeaa0"/>
+      <!-- 연필 -->
+      <g transform="rotate(32 340 200)">
+        <rect x="312" y="150" width="30" height="110" rx="4" fill="#ffeaa0"/>
+        <path d="M312 150 L327 122 L342 150 Z" fill="#ffdcbc"/>
+        <path d="M322 134 L327 122 L332 134" fill="#7a6598"/>
+        <rect x="312" y="260" width="30" height="16" rx="4" fill="#ffc9d9"/>
+      </g>
+      <!-- 별/하트 -->
+      <path d="M52 170l6 12 13 2-10 9 3 13-12-7-12 7 3-13-10-9 13-2z" fill="#ffeaa0"/>
+      <path d="M380 262c-12-10-24-2-16 10l16 14 16-14c8-12-4-20-16-10z" fill="#ffc9d9"/>
+      <path d="M30 60q6-10 12 0t12 0" stroke="#9b86b8"/>
+    </svg>
+  </div>
+</section>
+
+                <div class="flex flex-col sm:flex-row justify-between sm:items-center mb-4 gap-4">
+                    <h1 id="dashboard-title" class="text-3xl font-bold text-slate-900 drop-shadow-sm">수업 포트폴리오 대시보드</h1>
+                    <div class="flex items-center gap-2">
+
+                        <select id="year-filter" onchange="renderDashboard()" class="border-2 border-slate-200 rounded-xl px-4 py-2 bg-white text-slate-700 font-bold focus:outline-none shadow-sm cursor-pointer"></select>
+                    </div>
+                </div>
+                <div id="category-tabs" class="flex space-x-6 border-b border-slate-300 mb-6 overflow-x-auto whitespace-nowrap"></div>
+                <div id="portfolio-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"></div>
+                <div id="empty-state" class="hidden text-center py-20 bg-white rounded-2xl border-2 border-dashed border-slate-300 shadow-sm">
+                    <i class="fa-solid fa-folder-open text-6xl text-slate-300 mb-4"></i>
+                    <p class="text-xl font-semibold text-slate-600 mb-6">해당 폴더에 등록된 포트폴리오가 없습니다.</p>
+                    <button onclick="openNewClassModal()" class="bg-indigo-600 text-white px-5 py-2.5 rounded-xl font-medium shadow hover:bg-indigo-700">수업 등록하기</button>
+                </div>
+            <!-- 🎨 서비스 소개 (손그림 아이콘) -->
+<div class="section-head">
+  <h2 class="section-title">이런 걸 할 수 있어요</h2>
+  <p>선생님은 편하게, 아이들은 신나게!</p>
+</div>
+<div class="svc-grid">
+  <div class="svc-card">
+    <svg viewBox="0 0 90 90" fill="none" stroke="#7a6598" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" style="filter:url(#crayon-rough)">
+      <rect x="14" y="26" width="62" height="44" rx="12" fill="#ffc9d9"/><circle cx="45" cy="48" r="13" fill="#fffdf8"/><circle cx="45" cy="48" r="6" fill="#c3e5f8"/><path d="M30 26l5-9h20l5 9"/><circle cx="66" cy="36" r="2.5" fill="#7a6598"/>
+    </svg>
+    <h3>찰칵! 수업 기록</h3>
+    <p>사진과 목표·내용·평가기준을 한 번에 등록하고 클라우드(파이어베이스)에 자동으로 모아요.</p>
+  </div>
+  <div class="svc-card">
+    <svg viewBox="0 0 90 90" fill="none" stroke="#7a6598" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" style="filter:url(#crayon-rough)">
+      <rect x="14" y="14" width="26" height="26" rx="6" fill="#c2efd9"/><rect x="50" y="14" width="26" height="26" rx="6" fill="#ffeaa0"/><rect x="14" y="50" width="26" height="26" rx="6" fill="#d9cbf6"/><path d="M52 52h8M68 52h8M52 62h4M64 62h12M52 72h24"/><path d="M22 26h10M22 32h6M58 26h10"/>
+    </svg>
+    <h3>QR로 제출·감상</h3>
+    <p>학생은 QR만 찍으면 사진과 소감을 올리고, 친구들 작품에 칭찬도 남겨요.</p>
+  </div>
+  <div class="svc-card">
+    <svg viewBox="0 0 90 90" fill="none" stroke="#7a6598" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" style="filter:url(#crayon-rough)">
+      <path d="M45 12l8 18 20 2-15 14 5 20-18-10-18 10 5-20-15-14 20-2z" fill="#ffeaa0"/><path d="M70 66l12 4M74 56l10-6M18 70l-10 4" stroke="#ffb3c9"/>
+    </svg>
+    <h3>AI 평어 &amp; 성장 모음</h3>
+    <p>Gemini가 평어 초안을 쓰고, 학기말에는 학생별 포트폴리오를 PDF로 저장해요.</p>
+  </div>
+</div>
+
+<!-- 🧭 3단계 프로세스 -->
+<div class="section-head">
+  <h2 class="section-title">딱 3단계면 끝!</h2>
+  <p>복잡한 건 쏙 빼고, 필요한 것만 담았어요.</p>
+</div>
+<div class="process-row">
+  <div class="step-card">
+    <div class="step-no">1</div>
+    <div class="ic" style="background:#ffc9d9">📸</div>
+    <span class="tag">STEP 1 · REGISTER</span>
+    <h3>등록</h3>
+    <p>수업을 만들고 현장 사진을 올려요.</p>
+  </div>
+  <svg class="sketch-arrow" viewBox="0 0 90 44" fill="none" stroke="#9b86b8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 26 C 22 8, 36 40, 52 20 S 70 22, 80 22"/><path d="M68 10 L82 22 L66 34"/></svg>
+  <div class="step-card">
+    <div class="step-no">2</div>
+    <div class="ic" style="background:#c2efd9">💌</div>
+    <span class="tag">STEP 2 · SUBMIT</span>
+    <h3>제출 · 감상</h3>
+    <p>QR로 학생 작품을 모으고 함께 감상해요.</p>
+  </div>
+  <svg class="sketch-arrow" viewBox="0 0 90 44" fill="none" stroke="#9b86b8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22 C 20 40, 34 6, 50 24 S 68 20, 80 22"/><path d="M68 10 L82 22 L66 34"/></svg>
+  <div class="step-card">
+    <div class="step-no">3</div>
+    <div class="ic" style="background:#ffeaa0">🌟</div>
+    <span class="tag">STEP 3 · EVALUATE</span>
+    <h3>평가 · 모음집</h3>
+    <p>평어를 남기고 학생별로 한 권에 모아요.</p>
+  </div>
+</div>
+
+<!-- 💌 푸터 -->
+<footer class="crayon-footer">
+  <div class="big">오늘도 수고했어요, 선생님 🌷</div>
+  <p>새로운 수업을 등록하거나, 학생별 포트폴리오를 만들어 볼까요?</p>
+  <div class="btns">
+    <button type="button" onclick="openNewClassModal()" class="crayon-btn c-butter"><i class="fa-solid fa-pencil"></i> 수업 등록하기</button>
+    <button type="button" onclick="openStudentArchiveModal()" class="crayon-btn c-lav"><i class="fa-solid fa-user-check"></i> 학생별 모아보기</button>
+    <button type="button" onclick="routeTo('settings')" class="crayon-btn c-mint"><i class="fa-solid fa-gear"></i> 설정</button>
+  </div>
+  <small>© 스마트 수업 포트폴리오 · made with crayons &amp; love</small>
+</footer>
+
+</div>
+
+            <!-- 2. 환경 설정 뷰 (AI 설정 포함) -->
+            <div id="view-settings" class="view-section hidden max-w-3xl mx-auto bg-white rounded-2xl shadow-xl border p-6 sm:p-8">
+                <h2 class="text-2xl font-bold text-slate-900 mb-6 border-b pb-4"><i class="fa-solid fa-gear text-slate-600 mr-2"></i>앱 환경 설정 및 관리</h2>
+                <div class="space-y-8">
+                    <div class="bg-purple-50 p-6 rounded-xl border border-purple-200 shadow-inner">
+                        <h3 class="font-bold text-purple-800 mb-4"><i class="fa-solid fa-wand-magic-sparkles text-purple-600 mr-2"></i>Gemini AI 자동 평어 설정</h3>
+                        <div class="space-y-4">
+                            <div><label class="block text-sm font-semibold text-slate-700 mb-1">Gemini API 키 <span class="text-xs text-slate-400 font-normal">(선생님 계정에만 저장됩니다)</span></label><input type="password" autocomplete="off" id="set-gemini-key" class="w-full border border-slate-300 rounded-xl px-4 py-2"></div>
+                            <div><label class="block text-sm font-semibold text-slate-700 mb-1">Gemini 모델 버전</label><input type="text" id="set-gemini-model" class="w-full border border-slate-300 rounded-xl px-4 py-2" placeholder="기본값: gemini-2.5-flash"></div>
+                            <div><label class="block text-sm font-semibold text-slate-700 mb-1">AI 평어 작성 프롬프트</label><textarea id="set-ai-prompt" rows="3" class="w-full border border-slate-300 rounded-xl px-4 py-2 text-sm"></textarea></div>
+                        </div>
+                    </div>
+                    <div class="bg-slate-50 p-6 rounded-xl border border-slate-200 shadow-inner">
+                        <h3 class="font-bold text-slate-800 mb-4"><i class="fa-solid fa-palette text-indigo-500 mr-2"></i>앱 테마 및 디자인</h3>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                            <div><label class="block text-sm font-semibold text-slate-700 mb-2">상단 테마 색상</label><input type="color" id="set-color" class="w-12 h-12 rounded cursor-pointer border-0 p-0"></div>
+                            <div><label class="block text-sm font-semibold text-slate-700 mb-2">앱 배경사진</label><input type="file" accept="image/*" onchange="loadBgImage(this)" class="w-full border p-2 rounded-lg text-sm bg-white cursor-pointer"><button onclick="clearBgImage()" class="text-xs text-rose-500 mt-2 underline">배경사진 지우기</button></div>
+                        </div>
+                        <div class="mt-4"><label class="block text-sm font-semibold text-slate-700 mb-2">대시보드 메인 타이틀</label><input type="text" id="set-title" class="w-full border border-slate-300 rounded-xl px-4 py-2"></div>
+                    </div>
+                    <div class="bg-slate-50 p-6 rounded-xl border border-slate-200 shadow-inner">
+                        <h3 class="font-bold text-slate-800 mb-4"><i class="fa-solid fa-folder-tree text-amber-500 mr-2"></i>폴더(카테고리) 관리</h3>
+                        <div id="settings-category-list" class="space-y-2 mb-4"></div>
+                        <div class="flex space-x-2 pt-4 border-t border-slate-200">
+                            <input type="text" id="new-cat-name" placeholder="새 폴더 이름" class="flex-grow border rounded-lg px-3 py-2 text-sm"><input type="color" id="new-cat-color" value="#10b981" class="w-10 h-10 rounded cursor-pointer border-0 p-0"><button onclick="addCategory()" class="bg-slate-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow hover:bg-slate-800">추가</button>
+                        </div>
+                    </div>
+                    <div class="bg-blue-50 p-6 rounded-xl border border-blue-200 shadow-inner">
+                        <h3 class="font-bold text-blue-800 mb-2"><i class="fa-solid fa-database mr-2"></i>데이터 백업 · 옮겨오기</h3>
+                        <p class="text-xs text-slate-500 mb-3">구글 시트 버전에서 [파이어베이스용 내보내기]로 받은 파일을 가져오거나, 지금 자료를 백업 파일로 내려받습니다.</p>
+                        <label id="btn-import" class="inline-block cursor-pointer bg-blue-600 text-white px-4 py-2 rounded-lg text-sm font-bold shadow hover:bg-blue-700"><i class="fa-solid fa-file-import mr-1"></i>내보내기 파일 가져오기<input type="file" accept=".json,application/json" class="hidden" onchange="importBackup(this)"></label>
+                        <button onclick="exportBackup()" class="ml-2 bg-slate-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow hover:bg-slate-800"><i class="fa-solid fa-download mr-1"></i>백업 내려받기</button>
+                    </div>
+                    <div class="bg-slate-50 p-6 rounded-xl border border-slate-200 shadow-inner flex items-center justify-between">
+                        <div><h3 class="font-bold text-slate-800"><i class="fa-solid fa-user-shield mr-2"></i>로그인 계정</h3><p id="account-email" class="text-sm text-slate-500 mt-1"></p></div>
+                        <button onclick="logout()" class="bg-slate-200 hover:bg-slate-300 text-slate-700 px-4 py-2 rounded-lg text-sm font-bold">로그아웃</button>
+                    </div>
+                </div>
+                <div class="mt-8 flex justify-end space-x-3 border-t pt-6">
+                    <button onclick="routeTo('dashboard')" class="px-5 py-2.5 rounded-xl font-bold text-slate-600 bg-slate-100 hover:bg-slate-200">취소</button><button onclick="saveSettings()" class="px-6 py-2.5 rounded-xl font-bold text-white bg-indigo-600 shadow-md hover:bg-indigo-700">설정 적용 및 저장</button>
+                </div>
+            </div>
+
+            <!-- 3. 교사 수업 등록 뷰 (과목 태그 버튼) -->
+            <div id="view-teacher-input" class="view-section hidden max-w-2xl mx-auto bg-white rounded-2xl shadow-xl border p-6 sm:p-8">
+                <div class="flex items-center justify-between border-b pb-4 mb-6">
+                    <h2 class="text-2xl font-bold text-slate-900"><i class="fa-solid fa-chalkboard-user text-indigo-600 mr-2"></i>새 수업 포트폴리오 등록</h2>
+                    <button type="button" onclick="routeTo('dashboard')" class="bg-slate-100 hover:bg-slate-200 text-slate-600 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors"><i class="fa-solid fa-xmark mr-1"></i>닫기</button>
+                </div>
+                <form id="teacher-form" onsubmit="handleTeacherSubmit(event)" class="space-y-6">
+                    <div><label class="block text-sm font-semibold mb-1">저장할 폴더 선택 <span class="text-rose-500">*</span></label><select id="t-category" class="w-full border-2 border-indigo-200 rounded-xl px-4 py-2.5 bg-slate-50 font-bold text-slate-800"></select></div>
+                    <div class="bg-indigo-50/50 p-4 rounded-xl border border-indigo-100">
+                        <label class="block text-sm font-bold text-indigo-950 mb-2"><i class="fa-solid fa-book mr-1 text-indigo-600"></i>수업 과목 선택 <span class="text-rose-500">*</span></label>
+                        <div id="subject-container" class="flex flex-wrap gap-2">
+                            <button type="button" onclick="selectSubject('국어')" class="subject-btn active border border-slate-300 bg-white text-slate-700 px-3 py-1.5 rounded-lg text-sm font-semibold transition-all">국어</button>
+                            <button type="button" onclick="selectSubject('수학')" class="subject-btn border border-slate-300 bg-white text-slate-700 px-3 py-1.5 rounded-lg text-sm font-semibold transition-all">수학</button>
+                            <button type="button" onclick="selectSubject('사회')" class="subject-btn border border-slate-300 bg-white text-slate-700 px-3 py-1.5 rounded-lg text-sm font-semibold transition-all">사회</button>
+                            <button type="button" onclick="selectSubject('과학')" class="subject-btn border border-slate-300 bg-white text-slate-700 px-3 py-1.5 rounded-lg text-sm font-semibold transition-all">과학</button>
+                            <button type="button" onclick="selectSubject('영어')" class="subject-btn border border-slate-300 bg-white text-slate-700 px-3 py-1.5 rounded-lg text-sm font-semibold transition-all">영어</button>
+                            <button type="button" onclick="selectSubject('음악')" class="subject-btn border border-slate-300 bg-white text-slate-700 px-3 py-1.5 rounded-lg text-sm font-semibold transition-all">음악</button>
+                            <button type="button" onclick="selectSubject('미술')" class="subject-btn border border-slate-300 bg-white text-slate-700 px-3 py-1.5 rounded-lg text-sm font-semibold transition-all">미술</button>
+                            <button type="button" onclick="selectSubject('체육')" class="subject-btn border border-slate-300 bg-white text-slate-700 px-3 py-1.5 rounded-lg text-sm font-semibold transition-all">체육</button>
+                            <button type="button" onclick="selectSubject('도덕')" class="subject-btn border border-slate-300 bg-white text-slate-700 px-3 py-1.5 rounded-lg text-sm font-semibold transition-all">도덕</button>
+                            <button type="button" onclick="selectSubject('실과')" class="subject-btn border border-slate-300 bg-white text-slate-700 px-3 py-1.5 rounded-lg text-sm font-semibold transition-all">실과</button>
+                            <button type="button" onclick="selectSubject('창체')" class="subject-btn border border-slate-300 bg-white text-slate-700 px-3 py-1.5 rounded-lg text-sm font-semibold transition-all">창체</button>
+                            <button type="button" onclick="selectSubject('기타')" class="subject-btn border border-slate-300 bg-white text-slate-700 px-3 py-1.5 rounded-lg text-sm font-semibold transition-all">기타</button>
+                        </div>
+                        <input type="hidden" id="t-subject" value="국어">
+                    </div>
+                    <div class="grid grid-cols-2 gap-4">
+                        <div><label class="block text-sm font-semibold mb-1">수업 날짜</label><input type="date" id="t-date" required class="w-full border rounded-xl px-4 py-2 bg-slate-50"></div>
+                        <div><label class="block text-sm font-semibold mb-1">수업 제목</label><input type="text" id="t-title" required class="w-full border rounded-xl px-4 py-2 bg-slate-50"></div>
+                    </div>
+                    <div><label class="block text-sm font-semibold mb-1">수업 목표</label><input type="text" id="t-objective" class="w-full border rounded-xl px-4 py-2"></div>
+                    <div><label class="block text-sm font-semibold mb-1">수업 내용</label><textarea id="t-content" rows="3" class="w-full border rounded-xl px-4 py-2"></textarea></div>
+                    <div><label class="block text-sm font-semibold mb-1">수업 방법</label><input type="text" id="t-method" class="w-full border rounded-xl px-4 py-2"></div>
+                    <div><label class="block text-sm font-semibold mb-1 text-purple-700"><i class="fa-solid fa-scale-balanced mr-1"></i>평가 기준 (AI 및 교사 참고용)</label><textarea id="t-eval-criteria" rows="2" placeholder="예: 문어의 꿈 노래를 듣고 자신의 꿈을 창의적으로 표현하였는가?" class="w-full border border-purple-200 bg-purple-50 rounded-xl px-4 py-2 text-sm"></textarea></div>
+                    <div class="flex items-center space-x-3 bg-emerald-50 p-4 rounded-xl border border-emerald-100">
+                        <label class="block text-sm font-semibold text-emerald-800">학생 제출 시 소감 작성 여부 설정:</label>
+                        <select id="t-req-comment" class="border rounded px-3 py-1 text-sm font-bold text-emerald-700 bg-white shadow-sm outline-none"><option value="true">소감 필수 입력</option><option value="false">소감 선택(생략 가능)</option></select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-semibold mb-1">현장 사진 등록</label>
+                        <div class="mt-2 flex flex-col sm:flex-row gap-3 items-center justify-center w-full">
+                            <!-- 1. 사진 촬영 버튼 (카메라 강제, 단일장) -->
+                            <label class="relative flex-1 w-full flex flex-col items-center justify-center border-2 border-dashed border-indigo-300 rounded-xl p-6 bg-indigo-50 cursor-pointer hover:bg-indigo-100 transition-colors">
+                                <input type="file" accept="image/*" capture="environment" onchange="previewImages(this, 't-preview-container')" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
+                                <i class="fa-solid fa-camera text-3xl text-indigo-500 mb-2"></i>
+                                <span class="text-indigo-700 font-bold text-sm">바로 사진 촬영</span>
+                            </label>
+                            <!-- 2. 앨범 선택 버튼 (다중 선택 허용) -->
+                            <label class="relative flex-1 w-full flex flex-col items-center justify-center border-2 border-dashed border-emerald-300 rounded-xl p-6 bg-emerald-50 cursor-pointer hover:bg-emerald-100 transition-colors">
+                                <input type="file" multiple accept="image/*" onchange="previewImages(this, 't-preview-container')" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
+                                <i class="fa-solid fa-images text-3xl text-emerald-500 mb-2"></i>
+                                <span class="text-emerald-700 font-bold text-sm">앨범에서 여러장 선택</span>
+                            </label>
+                        </div>
+                        <div id="t-preview-container" class="grid grid-cols-3 sm:grid-cols-4 gap-3 mt-4"></div>
+                    </div>
+                    <div class="flex space-x-3 pt-4 border-t">
+                        <button type="button" onclick="routeTo('dashboard')" class="w-1/3 bg-slate-200 text-slate-700 font-bold py-3.5 rounded-xl hover:bg-slate-300">작성 취소</button><button type="submit" class="w-2/3 bg-indigo-600 text-white font-bold py-3.5 rounded-xl shadow-md hover:bg-indigo-700">포트폴리오 등록 완료</button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- 4. 수업 상세 & 갤러리 뷰 (모든 관리자/AI/학생모드 버튼 부활!) -->
+            <div id="view-portfolio-detail" class="view-section hidden space-y-6">
+                <div class="bg-white rounded-2xl shadow-xl p-6 relative">
+                    <!-- 🔽 레이아웃 수정된 부분: flex-1 적용 및 버튼 컨테이너 우측 정렬 -->
+                    <div class="flex flex-col xl:flex-row xl:justify-between xl:items-start gap-6">
+                        <!-- 왼쪽 제목 영역 -->
+                        <div class="flex-1 min-w-0 pr-4">
+                            <div class="flex flex-wrap items-center gap-2 mb-2">
+                                <span id="detail-date" class="bg-indigo-50 text-indigo-700 px-3 py-1 rounded-full text-xs font-bold shrink-0"></span>
+                                <span id="detail-subject" class="bg-blue-50 text-blue-700 px-3 py-1 rounded-full text-xs font-bold shrink-0"></span>
+                                <select id="detail-cat-select" onchange="changePortfolioCategory(this.value)" class="text-xs font-bold text-white px-2 py-1 rounded shadow-sm border-0 cursor-pointer appearance-none outline-none text-center admin-only shrink-0"></select>
+                                <span id="mode-badge" class="bg-slate-700 text-white px-3 py-1 rounded-full text-xs font-bold shrink-0">🛠️ 교사 관리자 모드</span>
+                            </div>
+                            <h2 id="detail-title" class="text-3xl font-bold text-slate-800 break-keep"></h2>
+                        </div>
+
+                        <!-- 오른쪽 버튼 영역 -->
+                        <div class="flex flex-wrap xl:justify-end gap-2 shrink-0 xl:max-w-2xl">
+                            <button onclick="openEditClassModal()" class="bg-amber-500 text-white font-bold px-4 py-2 rounded-xl shadow hover:bg-amber-600 admin-only"><i class="fa-solid fa-pen-to-square mr-2"></i>수업 정보 수정</button>
+                            <button onclick="openTeacherAppendPC()" class="bg-emerald-600 text-white font-bold px-4 py-2 rounded-xl shadow hover:bg-emerald-700 admin-only"><i class="fa-solid fa-user-pen mr-2"></i>학생 대신 올리기</button>
+                            <button id="btn-fill-ai" onclick="fillMissingAIEvaluations()" class="bg-purple-600 text-white font-bold px-4 py-2 rounded-xl shadow hover:bg-purple-700 admin-only"><i class="fa-solid fa-wand-magic-sparkles mr-2"></i>누락평어</button>
+                            <button onclick="openEvalTableModal()" class="bg-rose-500 text-white font-bold px-4 py-2 rounded-xl shadow hover:bg-rose-600 admin-only"><i class="fa-solid fa-table mr-2"></i>평어 표 복사</button>
+                            <button id="btn-sync" onclick="syncStudentData()" class="bg-blue-600 text-white font-bold px-4 py-2 rounded-xl shadow hover:bg-blue-700 admin-only"><i class="fa-solid fa-rotate mr-2"></i>새로고침</button>
+                            <button onclick="switchToStudentGallery()" class="bg-fuchsia-600 text-white font-bold px-4 py-2 rounded-xl shadow hover:bg-fuchsia-700 admin-only"><i class="fa-solid fa-tv mr-2"></i>TV 감상모드</button>
+                            <button onclick="openQRModal('student')" class="teacher-only bg-emerald-600 text-white font-bold px-4 py-2 rounded-xl shadow hover:bg-emerald-700"><i class="fa-solid fa-user-graduate mr-2"></i>학생모드 QR (제출/감상)</button>
+                            <button onclick="openQRModal('teacher')" class="teacher-only bg-amber-500 text-white font-bold px-4 py-2 rounded-xl shadow hover:bg-amber-600"><i class="fa-solid fa-user-tie mr-2"></i>교사 사진 추가 QR</button>
+                            <button onclick="routeTo('dashboard')" class="teacher-only bg-slate-700 text-white font-bold px-4 py-2 rounded-xl shadow hover:bg-slate-800"><i class="fa-solid fa-arrow-left mr-2"></i>목록</button>
+                            <button id="btn-student-submit-again" onclick="studentSubmitAgain()" class="hidden bg-emerald-600 text-white font-bold px-4 py-2 rounded-xl shadow hover:bg-emerald-700"><i class="fa-solid fa-upload mr-2"></i>작품 제출하러 가기</button>
+                        </div>
+                    </div>
+                    <!-- 🔼 수정 끝 -->
+
+                    <div class="grid grid-cols-1 sm:grid-cols-4 gap-4 mt-6 pt-4 border-t bg-slate-50 p-4 rounded-xl">
+                        <div><span class="text-xs font-bold text-indigo-600">목표</span><p id="detail-objective" class="text-sm mt-1 text-slate-700"></p></div>
+                        <div><span class="text-xs font-bold text-indigo-600">내용</span><p id="detail-content" class="text-sm mt-1 text-slate-700"></p></div>
+                        <div><span class="text-xs font-bold text-indigo-600">방법</span><p id="detail-method" class="text-sm mt-1 text-slate-700"></p></div>
+                        <div><span class="text-xs font-bold text-purple-600">평가기준</span><p id="detail-eval-criteria" class="text-sm mt-1 text-purple-800 font-semibold"></p></div>
+                    </div>
+                </div>
+                <div class="bg-white rounded-2xl shadow-xl p-6">
+                    <div class="flex justify-between items-center mb-6">
+                        <h3 class="text-xl font-bold text-slate-800"><i class="fa-solid fa-images text-indigo-600 mr-2"></i>통합 수업 갤러리 <span id="detail-count" class="text-sm text-emerald-600 ml-2"></span></h3>
+                        <div class="flex items-center space-x-3">
+                            <select id="detail-sort-select" onchange="renderGalleryGrid()" class="border-2 border-slate-200 rounded-lg px-3 py-1.5 text-sm font-bold text-slate-700 outline-none cursor-pointer">
+                                <option value="time">제출 시간순</option>
+                                <option value="name">이름(번호)순</option>
+                            </select>
+                            <button id="btn-return-teacher" onclick="switchToTeacherMode()" class="hidden bg-slate-800 text-white text-xs font-bold px-4 py-2 rounded-lg shadow hover:bg-slate-900"><i class="fa-solid fa-rotate-left mr-1"></i> 교사 관리자 모드로 복귀</button>
+                        </div>
+                    </div>
+                    <div id="detail-gallery-grid" class="gallery-grid gap-5"></div>
+                </div>
+            </div>
+
+            <!-- 5. 학생 제출 폼 -->
+            <div id="view-student-submit" class="view-section hidden max-w-xl mx-auto bg-white rounded-2xl shadow-xl border p-6 sm:p-8 relative">
+                <div class="flex items-center justify-between border-b pb-4 mb-6">
+                    <h2 class="text-xl sm:text-2xl font-bold text-slate-800"><i class="fa-solid fa-user-graduate text-emerald-600 mr-2"></i>수업 결과물 제출</h2>
+                    
+                </div>
+                <p id="student-target-title" class="text-emerald-700 text-center font-bold mb-4"></p>
+                <div id="student-done" class="hidden text-center py-16">
+                    <i class="fa-solid fa-circle-check text-6xl text-emerald-500 mb-4"></i>
+                    <h2 class="text-2xl font-bold">제출 완료!</h2>
+                    <p class="mt-2 text-slate-500">결과물이 성공적으로 전송되었습니다.</p>
+                    <button type="button" onclick="switchToStudentGallery()" class="mt-6 w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-6 py-3.5 rounded-xl shadow"><i class="fa-solid fa-tv mr-2"></i>우리반 갤러리 감상하기</button>
+                    <button type="button" onclick="studentSubmitAgain()" class="mt-3 w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-6 py-3 rounded-xl text-sm">한 번 더 제출하기</button>
+                </div>
+                <div id="student-form-wrap">
+                <form id="student-form" onsubmit="handleStudentSubmit(event)" class="space-y-5">
+                    <div><label class="block text-sm font-semibold mb-1">이름/모둠명 <span class="text-rose-500">*</span></label><input type="text" id="s-name" required class="w-full border rounded-xl px-4 py-2"></div>
+                    <div><label class="block text-sm font-semibold mb-1">수정용 비밀번호 <span class="text-slate-400 text-xs font-normal">(숫자 4자리 · 나중에 내 작품을 고칠 때 필요해요)</span></label><input type="password" inputmode="numeric" maxlength="4" autocomplete="off" id="s-pin" placeholder="예: 1234" class="w-full border rounded-xl px-4 py-2"></div>
+                    <div>
+                        <label class="block text-sm font-semibold mb-1">사진 업로드 <span class="text-rose-500">*</span></label>
+                        <div class="mt-2 flex flex-col sm:flex-row gap-3 items-center justify-center w-full">
+                            <label class="relative flex-1 w-full flex flex-col items-center justify-center border-2 border-dashed border-emerald-300 rounded-xl p-6 bg-emerald-50 cursor-pointer hover:bg-emerald-100 transition-colors">
+                                <input type="file" accept="image/*" capture="environment" onchange="previewImages(this, 's-preview-container')" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
+                                <i class="fa-solid fa-camera text-3xl text-emerald-500 mb-2"></i>
+                                <span class="text-emerald-700 font-bold text-sm">바로 사진 촬영</span>
+                            </label>
+                            <label class="relative flex-1 w-full flex flex-col items-center justify-center border-2 border-dashed border-indigo-300 rounded-xl p-6 bg-indigo-50 cursor-pointer hover:bg-indigo-100 transition-colors">
+                                <input type="file" multiple accept="image/*" onchange="previewImages(this, 's-preview-container')" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
+                                <i class="fa-solid fa-images text-3xl text-indigo-500 mb-2"></i>
+                                <span class="text-indigo-700 font-bold text-sm">앨범에서 여러장 선택</span>
+                            </label>
+                        </div>
+                        <div id="s-preview-container" class="grid grid-cols-3 sm:grid-cols-4 gap-3 mt-4"></div>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-semibold mb-1" id="s-comment-label">소감/의견 <span class="text-rose-500">*</span></label>
+                        <textarea id="s-comment" required rows="4" class="w-full border rounded-xl px-4 py-2"></textarea>
+                    </div>
+                    <button type="submit" id="student-submit-btn" class="w-full bg-emerald-600 text-white font-bold py-3.5 rounded-xl shadow hover:bg-emerald-700">결과물 제출하기</button>
+                    <button type="button" onclick="switchToStudentGallery()" class="w-full mt-3 bg-indigo-100 hover:bg-indigo-200 text-indigo-700 font-bold py-3 rounded-xl transition-colors text-sm"><i class="fa-solid fa-images mr-1"></i>우리반 갤러리 감상하기</button>
+                </form>
+                </div>
+            </div>
+
+            <!-- 6. 교사 사진 추가 등록 폼 -->
+            <div id="view-teacher-append" class="view-section hidden max-w-xl mx-auto bg-white rounded-2xl shadow-xl border p-6 sm:p-8 relative">
+                <div class="flex items-center justify-between border-b pb-4 mb-6">
+                    <h2 class="text-xl sm:text-2xl font-bold text-indigo-900"><i class="fa-solid fa-camera text-indigo-600 mr-2"></i>교사 사진 추가 등록</h2>
+                    <button type="button" onclick="routeTo('dashboard')" class="bg-slate-100 hover:bg-slate-200 text-slate-600 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors"><i class="fa-solid fa-house mr-1"></i>대시보드</button>
+                </div>
+                <p id="teacher-append-target-title" class="text-indigo-700 text-center font-bold mb-4"></p>
+                <form id="teacher-append-form" onsubmit="handleTeacherAppendSubmit(event)" class="space-y-5">
+                    <div class="bg-emerald-50 p-4 rounded-xl border border-emerald-200">
+                        <label class="block text-sm font-semibold text-emerald-800 mb-1"><i class="fa-solid fa-user-pen mr-1"></i>학생 대신 올리기 <span class="text-xs font-normal text-slate-500">(선택)</span></label>
+                        <input type="text" id="ta-student-name" placeholder="학생 이름을 적으면 그 학생의 작품으로 저장됩니다" class="w-full border rounded-xl px-4 py-2 bg-white">
+                        <p class="text-xs text-slate-500 mt-1">비워 두면 '교사 기록' 사진으로 저장됩니다.</p>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-semibold mb-1">추가할 사진 업로드 <span class="text-rose-500">*</span></label>
+                        <div class="mt-2 flex flex-col sm:flex-row gap-3 items-center justify-center w-full">
+                            <label class="relative flex-1 w-full flex flex-col items-center justify-center border-2 border-dashed border-indigo-300 rounded-xl p-6 bg-indigo-50 cursor-pointer hover:bg-indigo-100 transition-colors">
+                                <input type="file" accept="image/*" capture="environment" onchange="previewImages(this, 'ta-preview-container')" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
+                                <i class="fa-solid fa-camera text-3xl text-indigo-500 mb-2"></i>
+                                <span class="text-indigo-700 font-bold text-sm">바로 사진 촬영</span>
+                            </label>
+                            <label class="relative flex-1 w-full flex flex-col items-center justify-center border-2 border-dashed border-emerald-300 rounded-xl p-6 bg-emerald-50 cursor-pointer hover:bg-emerald-100 transition-colors">
+                                <input type="file" multiple accept="image/*" onchange="previewImages(this, 'ta-preview-container')" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
+                                <i class="fa-solid fa-images text-3xl text-emerald-500 mb-2"></i>
+                                <span class="text-emerald-700 font-bold text-sm">앨범에서 여러장 선택</span>
+                            </label>
+                        </div>
+                        <div id="ta-preview-container" class="grid grid-cols-3 sm:grid-cols-4 gap-3 mt-4"></div>
+                    </div>
+                    <button type="submit" id="teacher-append-btn" class="w-full bg-indigo-600 text-white font-bold py-3.5 rounded-xl shadow hover:bg-indigo-700">사진 추가하기</button>
+                    <button type="button" onclick="routeTo('dashboard')" class="w-full mt-3 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold py-3 rounded-xl transition-colors text-sm"><i class="fa-solid fa-arrow-left mr-1"></i>교사 대시보드로 가기</button>
+                </form>
+            </div>
+        </main>
+    </div>
+
+    <!-- QR 코드 팝업 모달 -->
+    <div id="modal-qr-display" class="fixed inset-0 bg-slate-900/70 z-50 flex items-center justify-center hidden p-4 animate-fade-in">
+        <div class="bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 text-center shadow-2xl relative border-4 border-slate-100">
+            <button onclick="closeQRModal()" class="absolute top-4 right-4 text-slate-400 hover:text-slate-600 text-2xl w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center transition-colors"><i class="fa-solid fa-xmark"></i></button>
+            <h3 id="qr-modal-title" class="text-2xl font-bold text-slate-800 mb-2"></h3>
+            <p id="qr-modal-desc" class="text-sm text-slate-500 mb-6"></p>
+            <div class="bg-slate-50 p-4 rounded-2xl border-2 border-dashed border-slate-200 inline-block my-2 shadow-inner">
+                <img id="qr-modal-img" src="" onclick="openFullQR(this.src)" class="w-60 h-60 mx-auto bg-white p-3 rounded-xl shadow cursor-pointer hover:scale-105 transition-transform" title="클릭하면 전체화면으로 확대됩니다">
+            </div>
+            <p class="text-xs text-indigo-600 font-semibold mt-2 mb-4"><i class="fa-solid fa-hand-pointer mr-1"></i>QR 코드를 클릭하면 프로젝터용 전체화면으로 커집니다!</p>
+            <div class="bg-slate-100 p-3 rounded-xl mb-6 text-left flex items-center justify-between">
+                <span id="qr-modal-url" class="text-xs text-slate-600 break-all truncate mr-2"></span>
+                <button onclick="copyQRUrl()" class="bg-white text-slate-700 hover:bg-slate-200 px-3 py-1.5 rounded-lg text-xs font-bold shadow-sm shrink-0 border"><i class="fa-solid fa-copy mr-1"></i>복사</button>
+            </div>
+            <div class="flex space-x-3">
+                <button onclick="openFullQR(document.getElementById('qr-modal-img').src)" class="w-1/2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-xl shadow transition-colors text-sm"><i class="fa-solid fa-expand mr-1"></i>전체화면 확대</button>
+                <button onclick="closeQRModal()" class="w-1/2 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold py-3 rounded-xl transition-colors text-sm"><i class="fa-solid fa-arrow-left mr-1"></i>이전 화면으로</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- QR 전체화면 모달 -->
+    <div id="modal-qr-fullscreen" class="fixed inset-0 bg-slate-900/95 backdrop-blur-md z-[60] flex flex-col items-center justify-center hidden p-4" onclick="closeFullQR()">
+        <button onclick="closeFullQR()" class="absolute top-6 right-6 bg-white/10 hover:bg-white/20 text-white text-3xl w-14 h-14 rounded-full flex items-center justify-center transition-all"><i class="fa-solid fa-xmark"></i></button>
+        <p class="text-lg sm:text-xl font-bold text-white mb-6 bg-white/20 px-6 py-2.5 rounded-full shadow-lg backdrop-blur-sm animate-bounce"><i class="fa-solid fa-hand-pointer mr-2"></i>화면이나 아래 버튼을 터치하면 이전 화면으로 돌아갑니다</p>
+        <div class="bg-white p-6 rounded-3xl shadow-2xl max-w-[85vw] max-h-[75vh] flex items-center justify-center"><img id="full-qr-img" src="" class="w-[70vw] h-[70vw] max-w-[500px] max-h-[500px] object-contain"></div>
+        <button onclick="closeFullQR()" class="mt-8 bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-8 py-3.5 rounded-full shadow-2xl text-base sm:text-lg transition-all flex items-center space-x-2"><i class="fa-solid fa-arrow-left"></i><span>이전 화면으로 돌아가기</span></button>
+    </div>
+
+    <!-- 수업 등록 방식 모달 -->
+    <div id="modal-new-class" class="fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center hidden p-4">
+        <div class="bg-white rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl">
+            <div class="bg-slate-800 text-white p-4 flex justify-between items-center"><h3 class="font-bold"><i class="fa-solid fa-folder-plus mr-2"></i>수업 포트폴리오 등록 방식</h3><button onclick="closeNewClassModal()" class="text-slate-300 hover:text-white text-xl p-1"><i class="fa-solid fa-xmark"></i></button></div>
+            <div class="p-6 grid grid-cols-2 gap-4">
+                <div onclick="startTeacherFormDirect()" class="border-2 p-5 rounded-xl text-center cursor-pointer hover:border-indigo-600 hover:bg-indigo-50 transition-colors"><i class="fa-solid fa-laptop text-4xl text-indigo-600 mb-3"></i><h4 class="font-bold text-slate-800">PC 직접 입력</h4><p class="text-xs text-slate-400 mt-1">지금 컴퓨터로 내용 작성</p></div>
+                <div onclick="showTeacherMobileQR()" class="border-2 p-5 rounded-xl text-center cursor-pointer hover:border-amber-600 hover:bg-amber-50 transition-colors"><i class="fa-solid fa-mobile-screen text-4xl text-amber-500 mb-3"></i><h4 class="font-bold text-slate-800">스마트폰 스캔</h4><p class="text-xs text-slate-400 mt-1">폰으로 사진 찍고 바로 등록</p></div>
+            </div>
+            <div id="teacher-mobile-qr-panel" class="hidden p-6 border-t text-center bg-slate-50"><p class="font-bold text-indigo-600 mb-2"><i class="fa-solid fa-camera mr-1"></i>스마트폰 카메라로 아래 QR을 스캔하세요</p><div class="bg-white p-3 rounded-xl border inline-block shadow-sm my-2"><img id="teacher-qr-img" src="" class="w-40 h-40 mx-auto"></div><p class="text-xs text-slate-500 mb-4">폰에서 바로 수업 사진과 내용을 올릴 수 정있습니다.</p><button type="button" onclick="closeNewClassModal()" class="w-full bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold py-2 rounded-lg text-sm"><i class="fa-solid fa-arrow-left mr-1"></i>이전 창으로 닫기</button></div>
+            <div id="teacher-mobile-qr-close-btn" class="p-4 bg-slate-50 border-t text-center"><button onclick="closeNewClassModal()" class="w-full bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold py-2.5 rounded-xl text-sm"><i class="fa-solid fa-xmark mr-1"></i>닫기</button></div>
+        </div>
+    </div>
+
+    <!-- 사진 확대 & 한줄 칭찬/평가 뷰어 -->
+    <div id="modal-lightbox" class="fixed inset-0 bg-black/95 z-50 flex items-center justify-center hidden">
+        <button class="absolute top-4 right-4 text-white text-4xl z-50 hover:text-gray-300 drop-shadow-md" onclick="closeLightbox()"><i class="fa-solid fa-circle-xmark"></i></button>
+        <div class="flex flex-col md:flex-row w-[95%] h-[90%] bg-white rounded-2xl overflow-hidden shadow-2xl relative">
+            <div class="flex-grow bg-slate-900 relative overflow-hidden flex items-center justify-center cursor-crosshair" id="img-zoom-container">
+                <img id="lightbox-img" src="" class="zoomable-image max-w-full max-h-full object-contain" draggable="false">
+                <div class="absolute bottom-4 left-4 text-white/90 text-sm bg-black/60 px-4 py-2 rounded-full pointer-events-none shadow-lg backdrop-blur-sm"><i class="fa-solid fa-magnifying-glass mr-1"></i> 휠: 줌 | <i class="fa-solid fa-hand-pointer ml-2 mr-1"></i> 드래그: 이동</div>
+            </div>
+            <div class="w-full md:w-80 lg:w-96 bg-slate-50 p-6 flex flex-col shrink-0 border-l border-slate-200 shadow-inner h-full">
+                <h3 id="lightbox-name" class="text-xl font-bold text-slate-800 border-b border-slate-200 pb-3 mb-4 shrink-0"></h3>
+                <div class="flex-grow overflow-y-auto pr-2 space-y-4 hide-scrollbar flex flex-col">
+                    <div class="shrink-0">
+                        <h4 class="text-xs font-bold text-slate-400 mb-2"><i class="fa-solid fa-quote-left mr-1"></i>학생 소감 및 의견</h4>
+                        <p id="lightbox-comment" class="text-slate-700 whitespace-pre-wrap leading-relaxed text-sm bg-white p-4 rounded-xl shadow-sm border border-slate-100"></p>
+                        <div class="mt-2 flex gap-2">
+                            <button id="btn-sub-edit" onclick="openSubEditModal()" class="hidden flex-1 text-xs bg-amber-100 text-amber-800 px-2 py-2 rounded-lg font-bold hover:bg-amber-200"><i class="fa-solid fa-pen mr-1"></i><span id="btn-sub-edit-label">작성자·소감 수정</span></button>
+                            <button id="btn-to-student" onclick="convertTeacherPhoto()" class="hidden flex-1 text-xs bg-emerald-100 text-emerald-800 px-2 py-2 rounded-lg font-bold hover:bg-emerald-200"><i class="fa-solid fa-user-plus mr-1"></i>학생 작품으로 옮기기</button>
+                        </div>
+                    </div>
+
+                    <!-- 한줄 칭찬 영역 (학생모드에서 활성화) -->
+                    <div class="shrink-0 flex-grow pt-4 border-t border-slate-200">
+                        <h4 class="text-xs font-bold text-rose-500 mb-2"><i class="fa-solid fa-heart mr-1"></i>친구들의 한 줄 칭찬</h4>
+                        <div id="compliment-list" class="space-y-2 mb-4"></div>
+                        <div id="compliment-input-area" class="hidden bg-rose-50 p-3 rounded-xl border border-rose-200 mt-2 shadow-sm">
+                            <input type="text" id="comp-writer" placeholder="내 이름 (예: 길동)" class="w-full mb-2 border-rose-200 rounded text-sm px-2 py-1 outline-none">
+                            <textarea id="comp-text" rows="2" placeholder="멋진 칭찬을 남겨주세요!" class="w-full border-rose-200 rounded text-sm px-2 py-1 outline-none"></textarea>
+                            <button onclick="submitCompliment()" class="w-full mt-2 bg-rose-500 text-white font-bold py-1.5 rounded text-sm hover:bg-rose-600 shadow transition">칭찬 남기기</button>
+                        </div>
+                    </div>
+
+                    <!-- 교사 평가 영역 (교사모드에서만 보임!) -->
+                    <div id="eval-section" class="hidden shrink-0 pt-4 border-t border-slate-200">
+                        <div class="flex justify-between items-center mb-2">
+                            <h4 class="text-xs font-bold text-indigo-500"><i class="fa-solid fa-pen-to-square mr-1"></i>교사 다이렉트 평가</h4>
+                            <button id="btn-ai-single" onclick="generateSingleAIEval()" class="text-xs bg-purple-100 text-purple-700 px-2 py-1 rounded hover:bg-purple-200 shadow-sm font-bold"><i class="fa-solid fa-robot mr-1"></i>AI 작성</button>
+                        </div>
+                        <textarea id="eval-textarea" rows="4" class="w-full border border-indigo-200 rounded-xl px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="평가나 피드백을 기록하세요."></textarea>
+                        <button id="eval-save-btn" onclick="saveEvaluation()" class="w-full mt-2 bg-indigo-600 text-white font-bold py-2 rounded-xl shadow hover:bg-indigo-700 transition-colors">평가 저장</button>
+                        <button onclick="deleteWholeSubmission()" class="w-full mt-2 text-rose-600 hover:bg-rose-50 border border-rose-200 font-bold py-2 rounded-xl text-sm"><i class="fa-solid fa-trash mr-1"></i>이 학생 제출물 전체 삭제</button>
+                        <input type="hidden" id="eval-sIdx">
+                        <input type="hidden" id="eval-photoUrl">
+                        <input type="hidden" id="eval-student-ts">
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="config.js"></script>
+    <script src="app.js"></script>
+    <!-- 🎓 학생 개인 포트폴리오 종합 출력/인쇄 모달 -->
+<div id="modal-student-archive" class="fixed inset-0 bg-slate-900/80 z-50 flex items-center justify-center hidden p-4 overflow-y-auto">
+    <div class="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl relative overflow-hidden">
+        <!-- 모달 헤더 (인쇄 시 자동 숨김) -->
+        <div class="bg-indigo-900 text-white p-5 flex justify-between items-center no-print shrink-0">
+            <h3 class="text-xl font-bold flex items-center gap-2">
+                <i class="fa-solid fa-graduation-cap text-amber-400"></i>
+                <span id="archive-modal-title">학생 포트폴리오</span>
+            </h3>
+            <div class="flex items-center gap-2">
+                <button onclick="window.print()" class="bg-amber-500 hover:bg-amber-600 text-indigo-950 font-bold px-4 py-2 rounded-xl text-sm shadow transition">
+                    <i class="fa-solid fa-print mr-1"></i> PDF로 저장 / 인쇄
+                </button>
+                <button onclick="closeStudentArchiveModal()" class="text-slate-300 hover:text-white text-2xl px-2">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+        </div>
+
+        <!-- 본문 구역 (인쇄 시 높이 제한 완해) -->
+        <div id="archive-modal-content" class="p-8 overflow-y-auto space-y-8 bg-slate-50 flex-grow">
+        </div>
+    </div>
+</div>
+<!-- ✏️ 작품(작성자·소감) 수정 모달 -->
+<div id="modal-edit-sub" class="fixed inset-0 bg-slate-900/70 z-[70] flex items-center justify-center hidden p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl overflow-hidden">
+        <div class="bg-indigo-900 text-white p-4 flex justify-between items-center">
+            <h3 class="font-bold"><i class="fa-solid fa-pen mr-2 text-amber-400"></i><span id="sub-edit-title">작품 수정</span></h3>
+            <button onclick="closeSubEditModal()" class="text-slate-300 hover:text-white text-2xl px-2"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div class="p-5 space-y-4">
+            <div><label class="block text-sm font-semibold mb-1">이름/번호</label><input type="text" id="sub-edit-name" class="w-full border rounded-xl px-3 py-2"></div>
+            <div><label class="block text-sm font-semibold mb-1">소감</label><textarea id="sub-edit-comment" rows="4" class="w-full border rounded-xl px-3 py-2"></textarea></div>
+            <div id="sub-edit-pin-row"><label class="block text-sm font-semibold mb-1">수정용 비밀번호 (제출할 때 정한 숫자 4자리)</label><input type="password" inputmode="numeric" maxlength="4" autocomplete="off" id="sub-edit-pin" class="w-full border rounded-xl px-3 py-2"></div>
+        </div>
+        <div class="p-4 border-t flex gap-3">
+            <button onclick="closeSubEditModal()" class="w-1/3 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold py-2.5 rounded-xl">취소</button>
+            <button id="sub-edit-save" onclick="saveSubEdit()" class="w-2/3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 rounded-xl shadow">수정 저장</button>
+        </div>
+    </div>
+</div>
+<!-- ✏️ 수업 정보 수정 모달 -->
+<div id="modal-edit-class" class="fixed inset-0 bg-slate-900/70 z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-white rounded-2xl max-w-xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+        <div class="bg-indigo-900 text-white p-4 flex justify-between items-center shrink-0">
+            <h3 class="font-bold"><i class="fa-solid fa-pen-to-square mr-2 text-amber-400"></i>수업 정보 수정</h3>
+            <button onclick="closeEditClassModal()" class="text-slate-300 hover:text-white text-2xl px-2"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div class="p-5 overflow-y-auto space-y-4">
+            <div class="grid grid-cols-3 gap-3">
+                <div><label class="block text-sm font-semibold mb-1">과목</label><select id="e-subject" class="w-full border rounded-xl px-3 py-2"><option>국어</option><option>수학</option><option>사회</option><option>과학</option><option>영어</option><option>음악</option><option>미술</option><option>체육</option><option>도덕</option><option>실과</option><option>창체</option><option>기타</option></select></div>
+                <div class="col-span-2"><label class="block text-sm font-semibold mb-1">수업 날짜</label><input type="date" id="e-date" class="w-full border rounded-xl px-3 py-2"></div>
+            </div>
+            <div><label class="block text-sm font-semibold mb-1">수업 제목</label><input type="text" id="e-title" class="w-full border rounded-xl px-3 py-2"><p class="text-xs text-slate-400 mt-1">제목을 바꿔도 이미 나눠준 학생 QR은 그대로 쓸 수 있습니다.</p></div>
+            <div><label class="block text-sm font-semibold mb-1">수업 목표</label><input type="text" id="e-objective" class="w-full border rounded-xl px-3 py-2"></div>
+            <div><label class="block text-sm font-semibold mb-1">수업 내용</label><textarea id="e-content" rows="3" class="w-full border rounded-xl px-3 py-2"></textarea></div>
+            <div><label class="block text-sm font-semibold mb-1">수업 방법</label><input type="text" id="e-method" class="w-full border rounded-xl px-3 py-2"></div>
+            <div><label class="block text-sm font-semibold mb-1 text-purple-700">평가 기준</label><textarea id="e-eval-criteria" rows="2" class="w-full border rounded-xl px-3 py-2 text-sm"></textarea></div>
+            <div><label class="block text-sm font-semibold mb-1">학생 소감</label><select id="e-req-comment" class="border rounded px-3 py-1 text-sm"><option value="true">소감 필수 입력</option><option value="false">소감 선택(생략 가능)</option></select></div>
+        </div>
+        <div class="p-4 border-t flex gap-3 shrink-0">
+            <button onclick="closeEditClassModal()" class="w-1/3 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold py-2.5 rounded-xl">취소</button>
+            <button id="e-save-btn" onclick="saveClassEdit()" class="w-2/3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 rounded-xl shadow">수정 저장</button>
+        </div>
+    </div>
+</div>
+<!-- 📋 평어 표 복사 모달 -->
+<div id="modal-eval-table" class="fixed inset-0 bg-slate-900/70 z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-white rounded-2xl max-w-3xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+        <div class="bg-indigo-900 text-white p-4 flex justify-between items-center shrink-0">
+            <h3 class="font-bold"><i class="fa-solid fa-table mr-2 text-amber-400"></i><span id="eval-table-title">평어 표</span></h3>
+            <button onclick="closeEvalTableModal()" class="text-slate-300 hover:text-white text-2xl px-2"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div class="p-4 overflow-y-auto flex-grow">
+            <p class="text-xs text-slate-500 mb-3">아래 <b>표 전체 복사</b> 버튼을 누른 뒤, 구글 시트에서 원하는 칸을 선택하고 <b>Ctrl+V</b>로 붙여넣으세요.</p>
+            <table class="w-full text-sm border-collapse">
+                <thead><tr class="bg-slate-100"><th class="border p-2 w-32">이름</th><th class="border p-2">평어</th></tr></thead>
+                <tbody id="eval-table-body"></tbody>
+            </table>
+        </div>
+        <div class="p-4 border-t flex gap-3 shrink-0">
+            <label class="flex items-center text-xs text-slate-600 gap-1"><input type="checkbox" id="eval-copy-header" checked> 제목줄(이름/평어) 포함</label>
+            <button onclick="copyEvalTable()" class="ml-auto bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-6 py-2.5 rounded-xl shadow"><i class="fa-solid fa-copy mr-1"></i>표 전체 복사</button>
+            <button onclick="closeEvalTableModal()" class="bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold px-5 py-2.5 rounded-xl">닫기</button>
+        </div>
+    </div>
+</div>
+
+
+
+<!-- ✨ 주소 없이 깔끔하게 메시지만 띄우는 토스트 알림창 -->
+<div id="toast-message" class="fixed bottom-10 left-1/2 -translate-x-1/2 bg-slate-900/90 text-white px-6 py-3 rounded-2xl shadow-2xl z-[100] hidden flex items-center gap-2 backdrop-blur-sm transition-all duration-300">
+    <i class="fa-solid fa-circle-check text-emerald-400 text-lg"></i>
+    <span id="toast-text" class="font-bold text-sm">동기화 완료!</span>
+</div>
+</body>
+</html>

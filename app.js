@@ -1,0 +1,935 @@
+/* =====================================================================
+ * 스마트 수업 포트폴리오 - 파이어베이스 버전 (app.js)
+ *  - 교사: 구글 로그인 (Firestore 보안 규칙에 적은 이메일만 읽기/쓰기)
+ *  - 학생: QR 로 접속, 로그인 없이 제출/감상/칭찬 (보안 규칙이 허용한 범위만)
+ *  - 저장 위치 (Firestore)
+ *      pf_settings/main                 앱 설정 (교사만)
+ *      pf_classes/{수업}                수업 정보
+ *      pf_classes/{수업}/subs/{제출}    학생 제출물 (이름, 소감, 사진, 칭찬)
+ *      pf_classes/{수업}/evals/{제출}   교사 평어 (교사만 — 학생 화면에는 절대 내려가지 않음)
+ *      pf_classes/{수업}/pins/{제출}    학생 수정용 비밀번호(해시) — 학생 화면으로는 읽을 수 없음
+ *      pf_photos/{사진}                 사진 (압축한 JPEG)
+ *  - 사진 값: "fs:<사진ID>" (파이어베이스) 또는 "https://..." (예전 구글 드라이브 사진)
+ * ===================================================================== */
+
+const SDK = 'https://www.gstatic.com/firebasejs/13.4.0/';
+const CFG = window.PF_CONFIG || {};
+const OWNER = String(CFG.ownerEmail || '').trim().toLowerCase();
+const params = new URLSearchParams(location.search);
+const SERVER_VIEW = params.get('view') || '';
+const SERVER_CLASS_ID = params.get('classId') || '';
+const IS_STUDENT = SERVER_VIEW === 'student_submit';
+const BASE_APP_URL = location.origin + location.pathname;
+
+let FB = null;           // { db, auth, fs, au }
+let unsubs = [];
+
+const defaultSettings = {
+    title: "수업 포트폴리오 대시보드", themeColor: "#312e81", bgImage: "",
+    geminiApiKey: "", geminiModel: "gemini-2.5-flash",
+    aiPrompt: "다음 학생의 활동 사진과 소감글을 바탕으로, 학교생활기록부나 수행평가 피드백에 들어갈 만한 긍정적이고 구체적인 교사용 평어(1~2문장)를 작성해 줘. 존댓말로 작성해.",
+    categories: [{ id: 'general', name: '일반 수업', color: '#6366f1' }, { id: 'assessment', name: '수행 평가', color: '#f43f5e' }, { id: 'reuse', name: '우수 수업(보관)', color: '#f59e0b' }]
+};
+let appSettings = { ...defaultSettings };
+try {
+    const ls = JSON.parse(localStorage.getItem('pf_settings_cache') || 'null');
+    if (ls && Array.isArray(ls.categories)) appSettings = { ...defaultSettings, ...ls };
+} catch (e) {}
+try { appSettings.bgImage = localStorage.getItem('pf_bg') || ''; } catch (e) {}
+
+let state = { currentView: 'dashboard', selectedClassId: null, portfolios: [], isGalleryMode: false, user: null };
+let currentCategory = 'all';
+let lightboxSubId = null;
+
+/* ---------------- 공통 도우미 ---------------- */
+function escapeHtml(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+function $(id) { return document.getElementById(id); }
+function extractYear(dateStr) { const m = String(dateStr || '').match(/\b(20[2-3]\d)\b/); return m ? m[1] : ''; }
+function formatDisplayDate(dateStr) {
+    if (!dateStr) return '';
+    const s = String(dateStr);
+    if (s.includes('GMT') || /[a-zA-Z]{3} [a-zA-Z]{3}/.test(s)) {
+        const d = new Date(s);
+        if (!isNaN(d.getTime())) return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+    return s;
+}
+function nowText() { return new Date().toLocaleString('ko-KR'); }
+function getItem() { return state.portfolios.find(p => p.id === state.selectedClassId); }
+function findSub(item, subId) { return item ? (item.studentSubmissions || []).find(s => s.id === subId) : null; }
+function countStudents(item) {
+    const names = new Set();
+    (item.studentSubmissions || []).forEach(s => { if (s.photos && s.photos.length > 0 && String(s.name || '').trim()) names.add(String(s.name).replace(/\s+/g, '')); });
+    return names.size;
+}
+// 🔑 학생 수정용 비밀번호: 숫자 4자리를 알아볼 수 없는 값(SHA-256)으로 바꿔 저장
+async function pinHash(pin) {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('edu-portfolio-pin-v1|' + String(pin)));
+    return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+function pinRef(cid, sid) { return FB.fs.doc(FB.db, 'pf_classes', cid, 'pins', sid); }
+function showToast(msg) {
+    const t = $('toast-message'), tt = $('toast-text'); if (!t || !tt) return;
+    tt.innerText = msg; t.classList.remove('hidden');
+    clearTimeout(showToast._t); showToast._t = setTimeout(() => t.classList.add('hidden'), 2500);
+}
+function gate(message, button, onClick) {
+    const g = $('login-gate');
+    if (!message) { g.classList.add('hidden'); return; }
+    $('gate-msg').innerText = message;
+    const b = $('gate-btn');
+    if (button) { b.innerText = button; b.onclick = onClick; b.classList.remove('hidden'); } else b.classList.add('hidden');
+    g.classList.remove('hidden');
+}
+function fbErr(e) {
+    const code = (e && e.code) || '';
+    if (/permission/i.test(code + (e && e.message))) return '권한이 없습니다. (Firestore 보안 규칙의 이메일과 로그인한 계정이 같은지 확인해 주세요)';
+    return (e && e.message) || String(e);
+}
+
+/* ---------------- 사진: 압축 · 저장 · 표시 ---------------- */
+const PLACEHOLDER = "data:image/svg+xml;utf8," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='400' height='300'><rect width='100%' height='100%' fill='#f1f5f9'/><text x='50%' y='52%' font-size='22' text-anchor='middle' fill='#94a3b8'>불러오는 중…</text></svg>");
+const BROKEN = "data:image/svg+xml;utf8," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='400' height='300'><rect width='100%' height='100%' fill='#f1f5f9'/><text x='50%' y='52%' font-size='22' text-anchor='middle' fill='#94a3b8'>사진을 불러올 수 없음</text></svg>");
+const photoCache = new Map(); // id → dataURL | Promise
+
+function isFsRef(ref) { return String(ref || '').indexOf('fs:') === 0; }
+function getPhoto(id) {
+    if (photoCache.has(id)) return Promise.resolve(photoCache.get(id));
+    const p = FB.fs.getDoc(FB.fs.doc(FB.db, 'pf_photos', id)).then(s => (s.exists() ? s.data().data : null)).catch(() => null);
+    photoCache.set(id, p);
+    p.then(v => photoCache.set(id, v));
+    return p;
+}
+function resolvePhoto(ref) { return isFsRef(ref) ? getPhoto(String(ref).slice(3)) : Promise.resolve(ref); }
+function imgHtml(ref, cls) {
+    const r = String(ref || '');
+    const cached = isFsRef(r) ? photoCache.get(r.slice(3)) : r;
+    const src = typeof cached === 'string' ? cached : PLACEHOLDER;
+    return `<img data-ref="${escapeHtml(r)}" src="${escapeHtml(src)}" onerror="this.onerror=null;this.src=BROKEN" class="${cls}">`;
+}
+function hydrate(root) {
+    (root || document).querySelectorAll('img[data-ref^="fs:"]').forEach(img => {
+        if (img.src !== PLACEHOLDER) return;
+        const ref = img.dataset.ref;
+        resolvePhoto(ref).then(d => { if (img.dataset.ref === ref) img.src = d || BROKEN; });
+    });
+}
+
+// 사진을 1장당 약 0.9MB 이하(Firestore 문서 한도 1MB)로 줄입니다
+function resizeImage(file, callback) {
+    const reader = new FileReader();
+    reader.onload = function (e) {
+        const img = new Image();
+        img.onload = function () {
+            const tries = [[1280, 0.75], [1100, 0.65], [900, 0.6], [700, 0.5]];
+            let out = '';
+            for (const [MAX, q] of tries) {
+                let w = img.width, h = img.height;
+                if (w > h) { if (w > MAX) { h *= MAX / w; w = MAX; } } else { if (h > MAX) { w *= MAX / h; h = MAX; } }
+                const c = document.createElement('canvas'); c.width = Math.round(w); c.height = Math.round(h);
+                const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0, c.width, c.height);
+                out = c.toDataURL('image/jpeg', q);
+                if (out.length < 600000) break;
+            }
+            callback(out);
+        };
+        img.onerror = function () { alert('사진을 읽을 수 없습니다: ' + file.name); };
+        img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+}
+let uploadFilesBase64 = [];
+function previewImages(input, containerId) { if (input.files) Array.from(input.files).forEach(file => resizeImage(file, d => { uploadFilesBase64.push(d); renderPreviews(containerId); })); input.value = ''; }
+function renderPreviews(containerId) {
+    $(containerId).innerHTML = uploadFilesBase64.map((src, idx) => `<div class="relative aspect-square bg-slate-200 rounded-xl overflow-hidden border shadow-sm group"><img src="${src}" class="w-full h-full object-cover"><button type="button" onclick="removeImage(${idx}, '${containerId}')" class="absolute top-1 right-1 bg-rose-500 text-white rounded-full w-7 h-7 flex items-center justify-center shadow-lg opacity-90 hover:opacity-100 hover:scale-110 transition-all"><i class="fa-solid fa-xmark text-sm"></i></button></div>`).join('');
+}
+function removeImage(index, containerId) { uploadFilesBase64.splice(index, 1); renderPreviews(containerId); }
+
+async function uploadPhotos(cid, dataUrls, onProgress) {
+    const refs = [];
+    for (let i = 0; i < dataUrls.length; i++) {
+        if (onProgress) onProgress(i + 1, dataUrls.length);
+        const r = FB.fs.doc(FB.fs.collection(FB.db, 'pf_photos'));
+        await FB.fs.setDoc(r, { cid: cid, data: dataUrls[i], createdAt: Date.now() });
+        photoCache.set(r.id, dataUrls[i]);
+        refs.push('fs:' + r.id);
+    }
+    return refs;
+}
+function deletePhotoDocs(refs) {
+    return Promise.all((refs || []).filter(isFsRef).map(r => FB.fs.deleteDoc(FB.fs.doc(FB.db, 'pf_photos', r.slice(3))).catch(() => {})));
+}
+
+/* ---------------- 시작 ---------------- */
+window.onload = function () { boot().catch(e => { console.error(e); gate('앱을 시작하지 못했습니다.\n' + (e.message || e), '다시 시도', () => location.reload()); }); };
+
+async function boot() {
+    applyTheme();
+    renderCategoryTabs(); renderCategoryOptions();
+    const fbc = CFG.firebase || {};
+    if (!fbc.apiKey || /여기에/.test(fbc.apiKey + fbc.projectId)) { gate('설정이 아직 끝나지 않았습니다.\nconfig.js 파일에 파이어베이스 설정값을 입력해 주세요. (설치 안내서 참고)'); return; }
+    gate('불러오는 중입니다...');
+    const [appM, fsM, auM] = await Promise.all([import(SDK + 'firebase-app.js'), import(SDK + 'firebase-firestore.js'), import(SDK + 'firebase-auth.js')]);
+    const app = appM.initializeApp(fbc);
+    let db;
+    try { db = fsM.initializeFirestore(app, { localCache: fsM.persistentLocalCache({ tabManager: fsM.persistentMultipleTabManager() }) }); }
+    catch (e) { db = fsM.getFirestore(app); }
+    FB = { db, fs: fsM, au: auM, auth: auM.getAuth(app) };
+    FB.auth.languageCode = 'ko';
+
+    if (IS_STUDENT) { await startStudent(); return; }
+
+    if (/KAKAOTALK|NAVER\(inapp|Instagram|FBAN|FBAV|Line\//i.test(navigator.userAgent)) {
+        gate('카카오톡 같은 앱 안의 브라우저에서는 구글 로그인이 되지 않습니다.\n메뉴에서 [다른 브라우저로 열기]를 선택해 크롬이나 사파리에서 열어 주세요.'); return;
+    }
+    let started = false;
+    auM.onAuthStateChanged(FB.auth, user => {
+        if (!user) { if (started) { location.reload(); return; } showLogin(); return; }
+        if (OWNER && String(user.email || '').toLowerCase() !== OWNER) {
+            showLogin('이 앱을 관리할 수 없는 계정입니다: ' + user.email + '\n지정된 계정으로 로그인해 주세요.');
+            auM.signOut(FB.auth); return;
+        }
+        if (started) return;
+        started = true;
+        startTeacher(user).catch(e => {
+            console.error(e);
+            if (/permission/i.test((e.code || '') + e.message)) gate('저장소 접근이 거부되었습니다: ' + user.email + '\nFirestore 보안 규칙에 이 이메일을 적고 [게시]했는지 확인해 주세요.', '로그아웃', () => auM.signOut(FB.auth));
+            else gate('자료를 불러오지 못했습니다.\n' + (e.message || e), '다시 시도', () => location.reload());
+        });
+    });
+}
+
+function showLogin(message) {
+    gate(message || '선생님 구글 계정으로 로그인해 주세요.', 'Google 계정으로 로그인', () => {
+        const p = new FB.au.GoogleAuthProvider();
+        p.setCustomParameters(OWNER ? { login_hint: OWNER } : { prompt: 'select_account' });
+        FB.au.signInWithPopup(FB.auth, p).catch(e => {
+            const c = (e && e.code) || '';
+            let m = (e && e.message) || String(e);
+            if (c === 'auth/popup-blocked') m = '팝업이 차단되었습니다. 팝업 차단을 해제한 뒤 다시 눌러 주세요.';
+            else if (c === 'auth/popup-closed-by-user' || c === 'auth/cancelled-popup-request') m = '로그인 창이 닫혔습니다.';
+            else if (c === 'auth/unauthorized-domain') m = '파이어베이스 콘솔 → Authentication → 설정 → 승인된 도메인에 ' + location.hostname + ' 을 추가해 주세요.';
+            else if (c === 'auth/operation-not-allowed') m = '파이어베이스 콘솔 → Authentication → 로그인 방법에서 Google 을 사용 설정해 주세요.';
+            showLogin('로그인하지 못했습니다.\n' + m);
+        });
+    });
+}
+
+function logout() { if (confirm('로그아웃할까요?')) { unsubs.forEach(u => u()); unsubs = []; FB.au.signOut(FB.auth); } }
+
+/* ---------------- 교사: 실시간 데이터 ---------------- */
+let classDocs = new Map(), subDocs = new Map(), evalDocs = new Map();
+let gotClasses = false, gotSubs = false, gotEvals = false;
+
+async function startTeacher(user) {
+    state.user = user;
+    const sd = await FB.fs.getDoc(FB.fs.doc(FB.db, 'pf_settings', 'main'));
+    if (sd.exists()) { const bg = appSettings.bgImage; appSettings = { ...defaultSettings, ...sd.data(), bgImage: bg }; cacheSettings(); }
+    applyTheme(); renderCategoryTabs(); renderCategoryOptions();
+    if ($('account-email')) $('account-email').innerText = user.email;
+
+    await new Promise((resolve, reject) => {
+        const ready = () => { if (gotClasses && gotSubs && gotEvals) resolve(); };
+        const F = FB.fs;
+        unsubs.push(F.onSnapshot(F.collection(FB.db, 'pf_classes'), snap => {
+            classDocs = new Map(snap.docs.map(d => [d.id, d.data()])); gotClasses = true; ready(); scheduleRebuild();
+        }, reject));
+        unsubs.push(F.onSnapshot(F.collectionGroup(FB.db, 'subs'), snap => {
+            subDocs = new Map(snap.docs.map(d => [d.id, { ...d.data(), _cid: d.ref.parent.parent.id }])); gotSubs = true; ready(); scheduleRebuild();
+        }, reject));
+        unsubs.push(F.onSnapshot(F.collectionGroup(FB.db, 'evals'), snap => {
+            evalDocs = new Map(snap.docs.map(d => [d.id, d.data()])); gotEvals = true; ready(); scheduleRebuild();
+        }, reject));
+    });
+    rebuildPortfolios();
+    gate(null);
+    if (SERVER_VIEW === 'teacher_input') routeTo('teacher-input');
+    else if (SERVER_VIEW === 'teacher_append') {
+        state.selectedClassId = SERVER_CLASS_ID;
+        const it = getItem();
+        $('teacher-append-target-title').innerText = '📌 대상 수업: ' + (it ? it.title : '(찾을 수 없음)');
+        routeTo('teacher-append');
+    } else routeTo('dashboard');
+}
+
+let rebuildTimer = null;
+function scheduleRebuild() { if (!gotClasses || !gotSubs || !gotEvals) return; clearTimeout(rebuildTimer); rebuildTimer = setTimeout(() => { rebuildPortfolios(); refreshCurrentView(); }, 60); }
+
+function rebuildPortfolios() {
+    const subsBy = {};
+    subDocs.forEach((s, id) => {
+        (subsBy[s._cid] = subsBy[s._cid] || []).push({
+            id, name: s.name || '', comment: s.comment || '', photos: s.photos || [], timestamp: s.ts || '', createdAt: s.createdAt || 0,
+            compliments: s.compliments || [], hasPin: !!s.hasPin, evaluation: (evalDocs.get(id) || {}).text || ''
+        });
+    });
+    const list = [];
+    classDocs.forEach((c, id) => {
+        const subs = (subsBy[id] || []).sort((a, b) => a.createdAt - b.createdAt);
+        list.push({ id, category: c.category || 'general', date: c.date || '', title: c.title || '', subject: c.subject || '', objective: c.objective || '', content: c.content || '', method: c.method || '', evalCriteria: c.evalCriteria || '', reqComment: c.reqComment === 'false' ? 'false' : 'true', teacherPhotos: c.teacherPhotos || [], createdAt: c.createdAt || 0, studentSubmissions: subs });
+    });
+    list.sort((a, b) => String(b.date).localeCompare(String(a.date)) || (b.createdAt - a.createdAt));
+    state.portfolios = list;
+}
+
+function refreshCurrentView() {
+    if (state.currentView === 'dashboard') { updateYearDropdown(); renderDashboard(); }
+    else if (state.currentView === 'portfolio-detail') { if (!getItem()) { routeTo('dashboard'); return; } renderDetail(); refreshOpenLightbox(); }
+}
+
+/* ---------------- 학생: QR 접속 ---------------- */
+async function startStudent() {
+    state.selectedClassId = SERVER_CLASS_ID;
+    let snap;
+    try { snap = await FB.fs.getDoc(FB.fs.doc(FB.db, 'pf_classes', SERVER_CLASS_ID)); } catch (e) { snap = null; }
+    if (!snap || !snap.exists()) { gate('수업 정보를 찾을 수 없습니다.\n선생님께 QR 코드를 다시 받아 주세요.'); return; }
+    const c = snap.data();
+    const item = { id: SERVER_CLASS_ID, category: 'general', date: c.date || '', title: c.title || '', subject: c.subject || '', objective: c.objective || '', content: c.content || '', method: c.method || '', evalCriteria: c.evalCriteria || '', reqComment: c.reqComment === 'false' ? 'false' : 'true', teacherPhotos: c.teacherPhotos || [], studentSubmissions: [] };
+    state.portfolios = [item];
+    $('student-target-title').innerText = '📌 대상 수업: ' + item.title;
+    if (item.reqComment === 'false') { $('s-comment').removeAttribute('required'); $('s-comment-label').innerHTML = '소감/의견 <span class="text-slate-400 text-xs font-normal">(선택)</span>'; }
+    const F = FB.fs;
+    unsubs.push(F.onSnapshot(F.doc(FB.db, 'pf_classes', SERVER_CLASS_ID), s => {
+        if (!s.exists()) return; const d = s.data();
+        Object.assign(item, { title: d.title || '', subject: d.subject || '', objective: d.objective || '', content: d.content || '', method: d.method || '', evalCriteria: d.evalCriteria || '', teacherPhotos: d.teacherPhotos || [] });
+        if (state.currentView === 'portfolio-detail') renderDetail();
+    }, () => {}));
+    unsubs.push(F.onSnapshot(F.collection(FB.db, 'pf_classes', SERVER_CLASS_ID, 'subs'), snap2 => {
+        item.studentSubmissions = snap2.docs.map(d => { const s = d.data(); return { id: d.id, name: s.name || '', comment: s.comment || '', photos: s.photos || [], timestamp: s.ts || '', createdAt: s.createdAt || 0, compliments: s.compliments || [], hasPin: !!s.hasPin }; }).sort((a, b) => a.createdAt - b.createdAt);
+        if (state.currentView === 'portfolio-detail') { renderGalleryGrid(); refreshOpenLightbox(); }
+    }, () => {}));
+    gate(null);
+    routeTo('student-submit');
+}
+
+/* ---------------- 화면 이동 ---------------- */
+function routeTo(viewName) {
+    if (IS_STUDENT && ['dashboard', 'settings', 'teacher-input', 'teacher-append'].includes(viewName)) return;
+    document.querySelectorAll('.view-section').forEach(el => el.classList.add('hidden'));
+    ['modal-qr-display', 'modal-qr-fullscreen', 'modal-new-class', 'modal-lightbox', 'modal-edit-sub'].forEach(id => $(id).classList.add('hidden'));
+    lightboxSubId = null;
+    if (viewName !== 'teacher-append') appendFromPC = false;
+    state.currentView = viewName;
+    uploadFilesBase64 = [];
+    ['t-preview-container', 's-preview-container', 'ta-preview-container'].forEach(id => { if ($(id)) $(id).innerHTML = ''; });
+
+    const navButtons = $('nav-buttons');
+    if (navButtons) navButtons.style.display = (viewName === 'student-submit' || state.isGalleryMode || IS_STUDENT) ? 'none' : 'flex';
+
+    if (viewName === 'dashboard') { state.isGalleryMode = false; navButtons.style.display = 'flex'; $('view-dashboard').classList.remove('hidden'); updateYearDropdown(); renderDashboard(); }
+    else if (viewName === 'settings') {
+        $('view-settings').classList.remove('hidden');
+        $('set-title').value = appSettings.title; $('set-color').value = appSettings.themeColor; $('set-gemini-key').value = appSettings.geminiApiKey || '';
+        $('set-gemini-model').value = appSettings.geminiModel || 'gemini-2.5-flash'; $('set-ai-prompt').value = appSettings.aiPrompt; tempBgImage = appSettings.bgImage; renderSettingsCategories();
+    }
+    else if (viewName === 'teacher-input') { $('view-teacher-input').classList.remove('hidden'); $('t-date').value = new Date().toISOString().split('T')[0]; selectSubject('국어'); }
+    else if (viewName === 'portfolio-detail') {
+        $('view-portfolio-detail').classList.remove('hidden');
+        const badge = $('mode-badge'), returnBtn = $('btn-return-teacher');
+        if (state.isGalleryMode) {
+            badge.className = "bg-rose-500 text-white px-3 py-1 rounded-full text-xs font-bold animate-pulse"; badge.innerHTML = "🧑‍🎓 학생 감상 및 제출 모드";
+            document.querySelectorAll('.admin-only').forEach(el => el.classList.add('hidden'));
+            if (returnBtn) returnBtn.classList.toggle('hidden', IS_STUDENT);
+        } else {
+            badge.className = "bg-slate-700 text-white px-3 py-1 rounded-full text-xs font-bold"; badge.innerHTML = "🛠️ 교사 관리자 모드";
+            document.querySelectorAll('.admin-only').forEach(el => el.classList.remove('hidden'));
+            if (returnBtn) returnBtn.classList.add('hidden');
+        }
+        // 학생 기기에서는 QR/목록 버튼도 숨김
+        document.querySelectorAll('.teacher-only').forEach(el => el.classList.toggle('hidden', IS_STUDENT));
+        $('btn-student-submit-again').classList.toggle('hidden', !IS_STUDENT);
+        renderDetail();
+    }
+    else if (viewName === 'student-submit') { $('view-student-submit').classList.remove('hidden'); }
+    else if (viewName === 'teacher-append') { $('view-teacher-append').classList.remove('hidden'); }
+    window.scrollTo(0, 0);
+}
+function switchToTeacherMode() { if (IS_STUDENT) return; state.isGalleryMode = false; routeTo('portfolio-detail'); }
+function switchToStudentGallery() { state.isGalleryMode = true; routeTo('portfolio-detail'); }
+
+/* ---------------- 설정 ---------------- */
+function cacheSettings() { try { const { bgImage, geminiApiKey, ...rest } = appSettings; localStorage.setItem('pf_settings_cache', JSON.stringify(rest)); } catch (e) {} }
+function saveSettingsDoc() {
+    cacheSettings();
+    const { bgImage, ...rest } = appSettings;
+    return FB.fs.setDoc(FB.fs.doc(FB.db, 'pf_settings', 'main'), rest).catch(e => alert('설정 저장 실패: ' + fbErr(e)));
+}
+function applyTheme() {
+    $('nav-title').innerText = appSettings.title;
+    if ($('dashboard-title')) $('dashboard-title').innerText = appSettings.title;
+    $('main-nav').style.backgroundColor = appSettings.themeColor;
+    $('app-body').style.backgroundImage = appSettings.bgImage ? `url(${appSettings.bgImage})` : 'none';
+}
+function selectSubject(subjectName) {
+    $('t-subject').value = subjectName;
+    document.querySelectorAll('.subject-btn').forEach(btn => btn.classList.toggle('active', btn.innerText === subjectName));
+}
+function getCatColor(catId) { const c = appSettings.categories.find(c => c.id === catId); return c ? c.color : '#64748b'; }
+function getCatName(catId) { const c = appSettings.categories.find(c => c.id === catId); return c ? c.name : '미분류'; }
+function renderCategoryTabs() {
+    let html = `<button onclick="setCategory('all')" id="tab-all" class="category-tab ${currentCategory === 'all' ? 'active' : ''} pb-3 px-1 text-slate-500 hover:text-slate-800 transition-colors"><i class="fa-solid fa-layer-group mr-1"></i>전체 보기</button>`;
+    appSettings.categories.forEach(cat => { html += `<button onclick="setCategory('${escapeHtml(cat.id)}')" id="tab-${escapeHtml(cat.id)}" class="category-tab ${currentCategory === cat.id ? 'active' : ''} pb-3 px-1 mx-4 text-slate-500 transition-colors"><span style="color:${escapeHtml(cat.color)}">●</span> ${escapeHtml(cat.name)}</button>`; });
+    $('category-tabs').innerHTML = html;
+}
+function renderCategoryOptions() { $('t-category').innerHTML = appSettings.categories.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join(''); }
+function renderSettingsCategories() { $('settings-category-list').innerHTML = appSettings.categories.map(cat => `<div class="flex items-center justify-between bg-white p-3 rounded-lg border shadow-sm"><div class="flex items-center space-x-2"><span class="w-4 h-4 rounded-full" style="background-color:${escapeHtml(cat.color)}"></span><span class="font-bold">${escapeHtml(cat.name)}</span></div><button onclick="deleteCategory('${escapeHtml(cat.id)}')" class="text-rose-500 hover:text-rose-700 p-1"><i class="fa-solid fa-trash"></i></button></div>`).join(''); }
+function addCategory() { const name = $('new-cat-name').value.trim(); if (!name) return; appSettings.categories.push({ id: 'cat_' + Date.now(), name, color: $('new-cat-color').value }); saveSettingsDoc(); renderSettingsCategories(); renderCategoryTabs(); renderCategoryOptions(); $('new-cat-name').value = ''; }
+function deleteCategory(id) { if (appSettings.categories.length <= 1) { alert('최소 1개의 폴더는 남겨두어야 합니다.'); return; } appSettings.categories = appSettings.categories.filter(c => c.id !== id); saveSettingsDoc(); renderSettingsCategories(); renderCategoryTabs(); renderCategoryOptions(); }
+function setCategory(cat) { currentCategory = cat; renderCategoryTabs(); renderDashboard(); }
+let tempBgImage = '';
+function loadBgImage(input) { if (input.files && input.files[0]) resizeImage(input.files[0], d => { tempBgImage = d; }); }
+function clearBgImage() { tempBgImage = ''; alert('배경이 지워졌습니다. 저장을 눌러주세요.'); }
+function saveSettings() {
+    appSettings.title = $('set-title').value; appSettings.themeColor = $('set-color').value; appSettings.bgImage = tempBgImage;
+    appSettings.geminiApiKey = $('set-gemini-key').value.trim(); appSettings.geminiModel = $('set-gemini-model').value.trim() || 'gemini-2.5-flash'; appSettings.aiPrompt = $('set-ai-prompt').value.trim();
+    try { localStorage.setItem('pf_bg', appSettings.bgImage || ''); } catch (e) { alert('배경사진이 너무 커서 이 기기에 저장하지 못했습니다.'); }
+    saveSettingsDoc(); applyTheme(); renderCategoryTabs(); alert('설정이 저장되었습니다!'); routeTo('dashboard');
+}
+
+/* ---------------- 대시보드 ---------------- */
+function updateYearDropdown() {
+    const filter = $('year-filter'); const cur = filter.value; const years = new Set();
+    state.portfolios.forEach(p => { const y = extractYear(p.date); if (y) years.add(y); });
+    filter.innerHTML = '<option value="all">전체 연도 보기</option>' + Array.from(years).sort().reverse().map(y => `<option value="${y}">${y}년도 수업</option>`).join('');
+    if (years.has(cur)) filter.value = cur;
+}
+function renderDashboard() {
+    const list = $('portfolio-list');
+    const filterYear = $('year-filter').value || 'all';
+    const filtered = state.portfolios.filter(p => (filterYear === 'all' || extractYear(p.date) === filterYear) && (currentCategory === 'all' || p.category === currentCategory));
+    if (filtered.length === 0) { list.innerHTML = ''; $('empty-state').classList.remove('hidden'); return; }
+    $('empty-state').classList.add('hidden');
+    list.innerHTML = filtered.map(item => {
+        const seq = state.portfolios.length - state.portfolios.indexOf(item);
+        const cat = item.category || 'general';
+        const firstSub = (item.studentSubmissions || []).find(s => s.photos && s.photos[0]);
+        const ref = (item.teacherPhotos && item.teacherPhotos[0]) || (firstSub && firstSub.photos[0]);
+        const img = ref ? imgHtml(ref, 'h-40 w-full object-cover') : `<div class="h-40 bg-slate-100 flex items-center justify-center"><i class="fa-solid fa-image text-4xl text-slate-300"></i></div>`;
+        return `<div class="relative bg-white rounded-xl shadow-md border border-slate-100 group transition-all duration-300 hover:shadow-xl hover:-translate-y-1 overflow-hidden"><div class="absolute top-0 left-0 text-white px-3 py-1 rounded-br-xl font-bold text-sm z-10 shadow-sm" style="background-color:${escapeHtml(appSettings.themeColor)}">#${seq}</div><div class="absolute top-0 right-0 text-white px-3 py-1 rounded-bl-xl font-bold text-xs z-10 shadow-sm" style="background-color:${escapeHtml(getCatColor(cat))}">${escapeHtml(getCatName(cat))}</div><div onclick="openClass('${item.id}')" class="cursor-pointer"><div class="relative h-40 overflow-hidden bg-slate-50">${img}</div><div class="p-5"><span class="text-xs font-bold text-slate-400"><i class="fa-regular fa-calendar mr-1"></i>${escapeHtml(formatDisplayDate(item.date))}</span><h3 class="font-bold text-lg text-slate-800 truncate mt-1">${escapeHtml(item.title)}</h3><p class="text-sm font-semibold text-emerald-600 mt-3 bg-emerald-50 inline-block px-2 py-1 rounded-lg"><i class="fa-solid fa-users"></i> 학생 제출: ${countStudents(item)}명</p></div></div><button onclick="deletePortfolio('${item.id}')" class="absolute top-[4.5rem] right-2 bg-rose-500 text-white w-8 h-8 rounded-full shadow opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center hover:bg-rose-600 z-10 hover:scale-110"><i class="fa-solid fa-trash text-sm"></i></button></div>`;
+    }).join('');
+    hydrate(list);
+}
+function openClass(id) { state.selectedClassId = id; state.isGalleryMode = false; routeTo('portfolio-detail'); }
+
+function openNewClassModal() { $('modal-new-class').classList.remove('hidden'); $('teacher-mobile-qr-panel').classList.add('hidden'); $('teacher-mobile-qr-close-btn').classList.remove('hidden'); }
+function closeNewClassModal() { $('modal-new-class').classList.add('hidden'); }
+function startTeacherFormDirect() { closeNewClassModal(); routeTo('teacher-input'); }
+function showTeacherMobileQR() { $('teacher-qr-img').src = "https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=" + encodeURIComponent(BASE_APP_URL + "?view=teacher_input"); $('teacher-mobile-qr-panel').classList.remove('hidden'); $('teacher-mobile-qr-close-btn').classList.add('hidden'); }
+
+/* ---------------- 수업 등록 · 수정 · 삭제 ---------------- */
+async function handleTeacherSubmit(e) {
+    e.preventDefault();
+    const subject = $('t-subject').value || '국어';
+    const title = `[${subject}] ${$('t-title').value.trim()}`;
+    if (state.portfolios.some(p => p.title === title) && !confirm('같은 제목의 수업이 이미 있습니다. 그래도 새로 등록할까요?')) return;
+    const btn = e.submitter || document.querySelector('#teacher-form button[type=submit]');
+    const orig = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2"></i>저장 중...';
+    const photos = [...uploadFilesBase64];
+    try {
+        const F = FB.fs; const cref = F.doc(F.collection(FB.db, 'pf_classes'));
+        await F.setDoc(cref, { category: $('t-category').value, date: $('t-date').value, title, subject, objective: $('t-objective').value || '미입력', content: $('t-content').value || '미입력', method: $('t-method').value || '미입력', evalCriteria: $('t-eval-criteria').value || '', reqComment: $('t-req-comment').value, teacherPhotos: [], createdAt: Date.now() });
+        if (photos.length) {
+            const refs = await uploadPhotos(cref.id, photos, (i, n) => { btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-2"></i>사진 올리는 중 (${i}/${n})`; });
+            await F.updateDoc(cref, { teacherPhotos: refs });
+        }
+        $('teacher-form').reset();
+        alert('등록 완료!');
+        routeTo('dashboard');
+    } catch (err) { alert('등록 실패: ' + fbErr(err)); }
+    finally { btn.disabled = false; btn.innerHTML = orig; }
+}
+
+function openEditClassModal() {
+    const item = getItem(); if (!item) return;
+    const subj = item.subject || '';
+    const prefix = subj ? `[${subj}] ` : '';
+    const raw = item.title.indexOf(prefix) === 0 ? item.title.slice(prefix.length) : item.title;
+    $('e-subject').value = subj || '기타';
+    $('e-title').value = raw;
+    $('e-date').value = formatDisplayDate(item.date);
+    $('e-objective').value = item.objective === '미입력' ? '' : item.objective;
+    $('e-content').value = item.content === '미입력' ? '' : item.content;
+    $('e-method').value = item.method === '미입력' ? '' : item.method;
+    $('e-eval-criteria').value = item.evalCriteria || '';
+    $('e-req-comment').value = item.reqComment === 'false' ? 'false' : 'true';
+    $('modal-edit-class').classList.remove('hidden');
+}
+function closeEditClassModal() { $('modal-edit-class').classList.add('hidden'); }
+async function saveClassEdit() {
+    const item = getItem(); if (!item) return;
+    const subject = $('e-subject').value.trim(); const raw = $('e-title').value.trim();
+    if (!raw) { alert('수업 제목을 입력해 주세요.'); return; }
+    const info = { title: subject ? `[${subject}] ${raw}` : raw, subject, date: $('e-date').value, objective: $('e-objective').value.trim() || '미입력', content: $('e-content').value.trim() || '미입력', method: $('e-method').value.trim() || '미입력', evalCriteria: $('e-eval-criteria').value.trim(), reqComment: $('e-req-comment').value };
+    const btn = $('e-save-btn'); btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i>저장 중...';
+    try { await FB.fs.updateDoc(FB.fs.doc(FB.db, 'pf_classes', item.id), info); closeEditClassModal(); showToast('수업 정보가 수정되었습니다.'); }
+    catch (e) { alert('수정 실패: ' + fbErr(e)); }
+    finally { btn.disabled = false; btn.innerHTML = '수정 저장'; }
+}
+
+async function deletePortfolio(id) {
+    const item = state.portfolios.find(p => p.id === id); if (!item) return;
+    if (!confirm(`'${item.title}' 수업을 완전히 삭제할까요?\n학생 제출물 ${(item.studentSubmissions || []).length}건, 평어, 사진이 모두 지워지며 되돌릴 수 없습니다.`)) return;
+    try {
+        const F = FB.fs;
+        const photoSnap = await F.getDocs(F.query(F.collection(FB.db, 'pf_photos'), F.where('cid', '==', id)));
+        const refs = [];
+        (item.studentSubmissions || []).forEach(s => { refs.push(F.doc(FB.db, 'pf_classes', id, 'subs', s.id)); refs.push(F.doc(FB.db, 'pf_classes', id, 'evals', s.id)); refs.push(pinRef(id, s.id)); });
+        photoSnap.docs.forEach(d => refs.push(d.ref));
+        for (let i = 0; i < refs.length; i += 400) { const b = F.writeBatch(FB.db); refs.slice(i, i + 400).forEach(r => b.delete(r)); await b.commit(); }
+        await F.deleteDoc(F.doc(FB.db, 'pf_classes', id));
+        showToast('삭제되었습니다.');
+    } catch (e) { alert('삭제 실패: ' + fbErr(e)); }
+}
+function changePortfolioCategory(newCatId) {
+    const item = getItem(); if (!item) return;
+    $('detail-cat-select').style.backgroundColor = getCatColor(newCatId);
+    FB.fs.updateDoc(FB.fs.doc(FB.db, 'pf_classes', item.id), { category: newCatId }).catch(e => alert(fbErr(e)));
+}
+function syncStudentData() { rebuildPortfolios(); renderDetail(); showToast('실시간으로 연결되어 있어 항상 최신 상태입니다.'); }
+
+/* ---------------- 상세 · 갤러리 ---------------- */
+function renderDetail() {
+    const item = getItem(); if (!item) return;
+    const catSelect = $('detail-cat-select');
+    catSelect.innerHTML = appSettings.categories.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)} ▼</option>`).join('');
+    catSelect.value = item.category || 'general'; catSelect.style.backgroundColor = getCatColor(item.category || 'general');
+    $('detail-date').innerText = formatDisplayDate(item.date);
+    $('detail-subject').innerText = item.subject || '공통'; $('detail-subject').classList.toggle('hidden', !item.subject);
+    $('detail-title').innerText = item.title; $('detail-objective').innerText = item.objective; $('detail-content').innerText = item.content; $('detail-method').innerText = item.method; $('detail-eval-criteria').innerText = item.evalCriteria || '미설정';
+    $('detail-count').innerText = `학생 ${countStudents(item)}명 · 사진 ${(item.studentSubmissions || []).reduce((n, s) => n + s.photos.length, 0)}장`;
+    renderGalleryGrid();
+}
+let galleryPhotos = [];
+function renderGalleryGrid() {
+    const item = getItem(); if (!item) return;
+    const grid = $('detail-gallery-grid');
+    const photos = [];
+    (item.teacherPhotos || []).forEach((p, idx) => photos.push({ src: p, name: '교사 기록', comment: '', type: 'teacher', subId: '', pIdx: idx, eval: '', comp: [] }));
+    (item.studentSubmissions || []).forEach(s => s.photos.forEach((p, pIdx) => photos.push({ src: p, name: s.name, comment: s.comment, type: 'student', subId: s.id, pIdx, eval: s.evaluation || '', comp: s.compliments || [], createdAt: s.createdAt })));
+    galleryPhotos = photos;
+    if (photos.length === 0) { grid.innerHTML = `<div class="col-span-full py-12 text-center text-slate-400 bg-slate-50 rounded-xl border border-dashed"><i class="fa-regular fa-images text-4xl mb-3 block"></i>등록된 사진이 없습니다.</div>`; return; }
+    if ($('detail-sort-select').value === 'name') {
+        photos.sort((a, b) => { if (a.type === 'teacher' && b.type !== 'teacher') return -1; if (b.type === 'teacher' && a.type !== 'teacher') return 1; return String(a.name).localeCompare(String(b.name), 'ko-KR', { numeric: true }); });
+    }
+    grid.innerHTML = photos.map((photo, gIdx) => {
+        const del = state.isGalleryMode ? '' : `<button onclick="deleteIndiPhoto(event, ${gIdx})" class="absolute top-2 right-2 bg-rose-500 text-white w-8 h-8 rounded-full shadow opacity-0 group-hover:opacity-100 transition-opacity z-10 flex items-center justify-center hover:bg-rose-600 hover:scale-110"><i class="fa-solid fa-trash text-xs"></i></button>`;
+        return `<div class="flex flex-col bg-white rounded-xl overflow-hidden border shadow-sm group relative">${del}<div class="aspect-[4/3] relative overflow-hidden bg-slate-100 cursor-pointer" onclick="openLightboxAt(${gIdx})">${imgHtml(photo.src, 'w-full h-full object-cover group-hover:scale-105 transition-transform duration-500')}</div><div class="p-3 text-center border-t border-slate-100 bg-white shadow-inner flex justify-center items-center gap-2"><i class="fa-solid ${photo.type === 'teacher' ? 'fa-chalkboard-user text-indigo-500' : 'fa-user text-emerald-500'}"></i><span class="font-bold text-sm text-slate-800">${escapeHtml(photo.name)}</span>${photo.eval && !state.isGalleryMode ? '<i class="fa-solid fa-check-circle text-emerald-500 text-xs" title="평가완료"></i>' : ''}${photo.comp.length > 0 ? `<span class="bg-rose-100 text-rose-600 text-[10px] px-1.5 rounded-full font-bold ml-1"><i class="fa-solid fa-heart text-[8px]"></i> ${photo.comp.length}</span>` : ''}</div></div>`;
+    }).join('');
+    hydrate(grid);
+}
+
+async function deleteIndiPhoto(event, gIdx) {
+    event.stopPropagation(); if (state.isGalleryMode) return;
+    const p = galleryPhotos[gIdx]; const item = getItem(); if (!p || !item) return;
+    const F = FB.fs;
+    try {
+        if (p.type === 'teacher') {
+            if (!confirm('이 교사 기록 사진을 삭제할까요?')) return;
+            await F.updateDoc(F.doc(FB.db, 'pf_classes', item.id), { teacherPhotos: F.arrayRemove(p.src) });
+            await deletePhotoDocs([p.src]);
+        } else {
+            const st = findSub(item, p.subId); if (!st) return;
+            if (st.photos.length <= 1) {
+                if (!confirm(`'${st.name}' 학생의 마지막 사진입니다. 삭제하면 이 학생의 제출물(소감·평어·칭찬)도 함께 삭제됩니다. 계속할까요?`)) return;
+                await removeSubmission(item, st);
+            } else {
+                if (!confirm('이 사진을 삭제할까요?')) return;
+                await F.updateDoc(F.doc(FB.db, 'pf_classes', item.id, 'subs', st.id), { photos: F.arrayRemove(p.src) });
+                await deletePhotoDocs([p.src]);
+            }
+        }
+        closeLightbox(); showToast('삭제되었습니다.');
+    } catch (e) { alert('삭제 실패: ' + fbErr(e)); }
+}
+async function removeSubmission(item, st) {
+    const F = FB.fs;
+    await F.deleteDoc(F.doc(FB.db, 'pf_classes', item.id, 'subs', st.id));
+    await F.deleteDoc(F.doc(FB.db, 'pf_classes', item.id, 'evals', st.id)).catch(() => {});
+    await F.deleteDoc(pinRef(item.id, st.id)).catch(() => {});
+    await deletePhotoDocs(st.photos);
+}
+async function deleteWholeSubmission() {
+    const item = getItem(); const st = findSub(item, lightboxSubId); if (!st) return;
+    if (!confirm(`'${st.name}' 학생의 제출물(사진 ${st.photos.length}장, 소감, 평어, 칭찬)을 모두 삭제할까요?\n되돌릴 수 없습니다.`)) return;
+    try { await removeSubmission(item, st); closeLightbox(); showToast('삭제되었습니다.'); } catch (e) { alert('삭제 실패: ' + fbErr(e)); }
+}
+
+/* ---------------- 확대 보기 · 칭찬 · 평가 ---------------- */
+let currentZoom = 1, isDragging = false, startX, startY, translateX = 0, translateY = 0;
+document.addEventListener('DOMContentLoaded', () => {
+    const c = $('img-zoom-container');
+    c.addEventListener('wheel', e => { e.preventDefault(); currentZoom = Math.min(Math.max(1, currentZoom + (e.deltaY < 0 ? 0.15 : -0.15)), 5); updateTransform(); }, { passive: false });
+    c.addEventListener('mousedown', e => { isDragging = true; startX = e.clientX - translateX; startY = e.clientY - translateY; });
+    window.addEventListener('mousemove', e => { if (!isDragging) return; translateX = e.clientX - startX; translateY = e.clientY - startY; updateTransform(); });
+    window.addEventListener('mouseup', () => { isDragging = false; });
+});
+function updateTransform() { if (currentZoom === 1) { translateX = 0; translateY = 0; } $('lightbox-img').style.transform = `translate(${translateX}px, ${translateY}px) scale(${currentZoom})`; }
+
+function openLightboxAt(i) {
+    const p = galleryPhotos[i]; if (!p) return;
+    lightboxSubId = p.type === 'student' ? p.subId : null;
+    currentZoom = 1; translateX = 0; translateY = 0; updateTransform();
+    const img = $('lightbox-img'); img.dataset.ref = p.src; img.src = PLACEHOLDER;
+    resolvePhoto(p.src).then(d => { if (img.dataset.ref === p.src) img.src = d || BROKEN; });
+    $('eval-photoUrl').value = p.src;
+    lightboxTeacherRef = p.type === 'teacher' ? p.src : null;
+    $('btn-sub-edit').classList.toggle('hidden', p.type !== 'student');
+    $('btn-to-student').classList.toggle('hidden', !(p.type === 'teacher' && !state.isGalleryMode && !IS_STUDENT));
+    $('btn-sub-edit-label').innerText = state.isGalleryMode ? '내 작품 수정하기' : '작성자·소감 수정';
+    const icon = p.type === 'teacher' ? 'fa-chalkboard-user text-indigo-500' : 'fa-user text-emerald-500';
+    $('lightbox-name').innerHTML = `<i class="fa-solid ${icon} mr-2"></i>${escapeHtml(p.name)}`;
+    $('lightbox-comment').innerText = p.type === 'teacher' ? '' : (p.comment || '작성된 소감이 없습니다.');
+    const evalSection = $('eval-section'), compInput = $('compliment-input-area'), compList = $('compliment-list');
+    compList.innerHTML = '';
+    if (p.type === 'student') {
+        const st = findSub(getItem(), p.subId);
+        if (st) renderComplimentList(st);
+        if (state.isGalleryMode) { evalSection.classList.add('hidden'); compInput.classList.remove('hidden'); }
+        else { evalSection.classList.remove('hidden'); compInput.classList.add('hidden'); $('eval-textarea').value = st ? st.evaluation || '' : ''; }
+    } else {
+        evalSection.classList.add('hidden'); compInput.classList.add('hidden');
+        compList.innerHTML = `<p class="text-xs text-slate-400 text-center">교사 기록용 사진입니다.</p>`;
+    }
+    $('modal-lightbox').classList.remove('hidden');
+}
+function closeLightbox() { lightboxSubId = null; lightboxTeacherRef = null; $('modal-lightbox').classList.add('hidden'); }
+let lightboxTeacherRef = null;
+
+/* ---------------- ✏️ 작품 수정 (선생님: 바로 / 학생: 비밀번호 확인) ---------------- */
+function openSubEditModal() {
+    const st = findSub(getItem(), lightboxSubId); if (!st) return;
+    const isStudent = state.isGalleryMode;
+    if (isStudent && !st.hasPin) { alert('이 작품은 비밀번호 없이 올려서 직접 고칠 수 없어요.\n선생님께 수정을 부탁해 주세요.'); return; }
+    $('sub-edit-title').innerText = isStudent ? '내 작품 수정하기' : '작성자·소감 수정 (선생님)';
+    $('sub-edit-name').value = String(st.name || '');
+    $('sub-edit-comment').value = String(st.comment || '');
+    $('sub-edit-pin').value = '';
+    $('sub-edit-pin-row').classList.toggle('hidden', !isStudent);
+    $('modal-edit-sub').classList.remove('hidden');
+}
+function closeSubEditModal() { $('modal-edit-sub').classList.add('hidden'); }
+async function saveSubEdit() {
+    const item = getItem(); const st = findSub(item, lightboxSubId); if (!item || !st) return;
+    const isStudent = state.isGalleryMode;
+    const name = $('sub-edit-name').value.trim(), comment = $('sub-edit-comment').value, pin = $('sub-edit-pin').value.trim();
+    if (!name) { alert('이름을 입력해 주세요.'); return; }
+    if (name.length > 40 || comment.length > 3000) { alert('이름은 40자, 소감은 3000자까지 쓸 수 있어요.'); return; }
+    if (isStudent && !/^[0-9]{4}$/.test(pin)) { alert('비밀번호 숫자 4자리를 입력해 주세요.'); return; }
+    const btn = $('sub-edit-save'); btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i>저장 중...';
+    const F = FB.fs; const sref = F.doc(FB.db, 'pf_classes', item.id, 'subs', st.id);
+    try {
+        if (isStudent) {
+            // 비밀번호가 맞을 때만 보안 규칙이 함께 저장을 허락합니다 (비밀번호 문서 + 작품을 한 번에 저장)
+            const h = await pinHash(pin);
+            const b = F.writeBatch(FB.db);
+            b.update(pinRef(item.id, st.id), { p: h, t: h, at: F.serverTimestamp() });
+            b.update(sref, { name, comment, editedAt: Date.now() });
+            await b.commit();
+        } else {
+            await F.updateDoc(sref, { name, comment, editedAt: Date.now() });
+        }
+        st.name = name; st.comment = comment;
+        closeSubEditModal(); closeLightbox(); renderDetail(); showToast('수정되었습니다.');
+    } catch (e) {
+        if (isStudent && /permission|not-found/i.test((e.code || '') + e.message)) alert('비밀번호가 맞지 않아요.');
+        else alert('수정 실패: ' + fbErr(e));
+    } finally { btn.disabled = false; btn.innerHTML = '수정 저장'; }
+}
+
+/* ---------------- 👤 교사 기록 사진 → 학생 작품으로 옮기기 (제출 인원에 포함) ---------------- */
+async function convertTeacherPhoto() {
+    const item = getItem(); const ref = lightboxTeacherRef; if (!item || !ref) return;
+    const name = prompt('이 사진을 어느 학생의 작품으로 옮길까요?\n학생 이름(번호)을 입력하세요.');
+    if (!name || !name.trim()) return;
+    const F = FB.fs; const b = F.writeBatch(FB.db);
+    b.set(F.doc(F.collection(FB.db, 'pf_classes', item.id, 'subs')), { name: name.trim().slice(0, 40), comment: '', photos: [ref], ts: nowText(), createdAt: Date.now(), compliments: [] });
+    b.update(F.doc(FB.db, 'pf_classes', item.id), { teacherPhotos: F.arrayRemove(ref) });
+    try { await b.commit(); closeLightbox(); showToast(`'${name.trim()}' 학생 작품으로 옮겼습니다.`); }
+    catch (e) { alert('옮기기 실패: ' + fbErr(e)); }
+}
+function refreshOpenLightbox() {
+    if ($('modal-lightbox').classList.contains('hidden') || !lightboxSubId) return;
+    const st = findSub(getItem(), lightboxSubId);
+    if (!st) { closeLightbox(); return; }
+    renderComplimentList(st);
+}
+function renderComplimentList(student) {
+    const comps = student.compliments || [];
+    $('compliment-list').innerHTML = comps.length === 0 ? `<p class="text-xs text-slate-400 text-center py-2 bg-white rounded">아직 칭찬글이 없습니다.</p>`
+        : comps.map(c => `<div class="bg-rose-50 px-3 py-2 rounded-lg text-sm shadow-sm border border-rose-100"><span class="font-bold text-rose-600 mr-2">${escapeHtml(c.writer)}</span><span class="text-slate-700">${escapeHtml(c.text)}</span></div>`).join('');
+}
+
+async function saveEvaluation() {
+    const item = getItem(); const st = findSub(item, lightboxSubId); if (!st) return;
+    const text = $('eval-textarea').value;
+    const btn = $('eval-save-btn'); btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2"></i>저장 중...'; btn.disabled = true;
+    try { await FB.fs.setDoc(FB.fs.doc(FB.db, 'pf_classes', item.id, 'evals', st.id), { text, updatedAt: Date.now() }); showToast('평가가 저장되었습니다.'); }
+    catch (e) { alert('저장 실패: ' + fbErr(e)); }
+    finally { btn.innerHTML = '평가 저장'; btn.disabled = false; }
+}
+
+async function submitCompliment() {
+    const writer = $('comp-writer').value.trim(), text = $('comp-text').value.trim();
+    if (!writer || !text) { alert("이름과 칭찬 내용을 모두 적어주세요!"); return; }
+    if (writer.length > 20 || text.length > 200) { alert('이름은 20자, 칭찬은 200자까지 쓸 수 있어요.'); return; }
+    const item = getItem(); const st = findSub(item, lightboxSubId); if (!st) return;
+    const btn = document.querySelector('#compliment-input-area button'); btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> 저장중...'; btn.disabled = true;
+    try {
+        await FB.fs.updateDoc(FB.fs.doc(FB.db, 'pf_classes', item.id, 'subs', st.id), { compliments: FB.fs.arrayUnion({ writer, text, date: nowText(), at: Date.now() }) });
+        $('comp-text').value = ''; alert("칭찬이 전달되었습니다!");
+    } catch (e) { alert("오류가 발생했습니다: " + fbErr(e)); }
+    finally { btn.innerHTML = '칭찬 남기기'; btn.disabled = false; }
+}
+
+/* ---------------- 학생 제출 · 교사 사진 추가 ---------------- */
+async function handleStudentSubmit(e) {
+    e.preventDefault(); if (uploadFilesBase64.length === 0) { alert("사진 필수!"); return; }
+    const name = $('s-name').value.trim(); if (!name) return;
+    const pin = String($('s-pin').value || '').trim();
+    if (pin && !/^[0-9]{4}$/.test(pin)) { alert('수정용 비밀번호는 숫자 4자리로 적어 주세요. (적지 않아도 제출할 수 있어요)'); return; }
+    const btn = $('student-submit-btn'); btn.disabled = true;
+    try {
+        const cid = SERVER_CLASS_ID;
+        const refs = await uploadPhotos(cid, [...uploadFilesBase64], (i, n) => { btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-2"></i>사진 보내는 중 (${i}/${n})`; });
+        const F = FB.fs;
+        const sref = F.doc(F.collection(FB.db, 'pf_classes', cid, 'subs'));
+        const sub = { name: name.slice(0, 40), comment: $('s-comment').value.slice(0, 3000), photos: refs, ts: nowText(), createdAt: Date.now(), compliments: [] };
+        if (pin) {
+            const b = F.writeBatch(FB.db);
+            b.set(sref, { ...sub, hasPin: true });
+            b.set(pinRef(cid, sref.id), { p: await pinHash(pin) });
+            await b.commit();
+        } else await F.setDoc(sref, sub);
+        uploadFilesBase64 = [];
+        $('student-form-wrap').classList.add('hidden'); $('student-done').classList.remove('hidden');
+    } catch (err) { alert("전송 실패: " + fbErr(err)); }
+    finally { btn.innerHTML = '결과물 제출하기'; btn.disabled = false; }
+}
+function studentSubmitAgain() {
+    $('student-form').reset(); $('s-preview-container').innerHTML = '';
+    $('student-form-wrap').classList.remove('hidden'); $('student-done').classList.add('hidden');
+    state.isGalleryMode = false; routeTo('student-submit');
+}
+async function handleTeacherAppendSubmit(e) {
+    e.preventDefault(); if (uploadFilesBase64.length === 0) { alert("사진 필수!"); return; }
+    const item = getItem(); if (!item) { alert('수업을 찾을 수 없습니다.'); return; }
+    const btn = $('teacher-append-btn'); btn.disabled = true;
+    try {
+        const onBehalf = String($('ta-student-name').value || '').trim().slice(0, 40);
+        const refs = await uploadPhotos(item.id, [...uploadFilesBase64], (i, n) => { btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-2"></i>사진 올리는 중 (${i}/${n})`; });
+        const F = FB.fs;
+        if (onBehalf) await F.setDoc(F.doc(F.collection(FB.db, 'pf_classes', item.id, 'subs')), { name: onBehalf, comment: '', photos: refs, ts: nowText(), createdAt: Date.now(), compliments: [] });
+        else await F.updateDoc(F.doc(FB.db, 'pf_classes', item.id), { teacherPhotos: F.arrayUnion(...refs) });
+        uploadFilesBase64 = []; $('ta-preview-container').innerHTML = ''; $('ta-student-name').value = '';
+        if (appendFromPC) { appendFromPC = false; showToast(onBehalf ? `'${onBehalf}' 학생 작품으로 올렸습니다.` : '사진을 추가했습니다.'); state.isGalleryMode = false; routeTo('portfolio-detail'); }
+        else alert(onBehalf ? `'${onBehalf}' 학생 작품으로 올렸습니다! PC 화면에도 바로 나타납니다.` : '사진 추가 완료! PC 화면에도 바로 나타납니다.');
+    } catch (err) { alert("전송 실패: " + fbErr(err)); }
+    finally { btn.innerHTML = '사진 추가하기'; btn.disabled = false; }
+}
+
+// PC에서 바로 '학생 대신 올리기' 화면 열기
+let appendFromPC = false;
+function openTeacherAppendPC() {
+    const item = getItem(); if (!item) return;
+    appendFromPC = true;
+    $('teacher-append-target-title').innerText = '📌 대상 수업: ' + item.title;
+    routeTo('teacher-append');
+    $('ta-student-name').focus();
+}
+
+/* ---------------- QR ---------------- */
+function openQRModal(type) {
+    const item = getItem(); if (!item) { alert("수업 정보를 찾을 수 없습니다."); return; }
+    let viewName;
+    if (type === 'teacher') {
+        viewName = 'teacher_append';
+        $('qr-modal-title').innerHTML = "<i class='fa-solid fa-user-tie text-amber-500 mr-2'></i>교사 사진 추가 QR";
+        $('qr-modal-desc').innerText = "스마트폰으로 스캔해 선생님 계정으로 로그인하면 사진을 바로 추가할 수 있습니다.";
+        state.isGalleryMode = false;
+    } else {
+        viewName = 'student_submit';
+        $('qr-modal-title').innerHTML = "<i class='fa-solid fa-user-graduate text-emerald-500 mr-2'></i>학생모드 QR (제출/감상)";
+        $('qr-modal-desc').innerText = "학생들이 스캔하여 제출/감상할 수 있으며, 화면은 학생 감상모드로 변합니다.";
+        state.isGalleryMode = true;
+    }
+    routeTo('portfolio-detail');
+    const targetUrl = BASE_APP_URL + "?view=" + viewName + "&classId=" + encodeURIComponent(item.id);
+    $('qr-modal-img').src = "https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=" + encodeURIComponent(targetUrl);
+    $('qr-modal-url').innerText = targetUrl;
+    $('modal-qr-display').classList.remove('hidden');
+}
+function closeQRModal() { $('modal-qr-display').classList.add('hidden'); }
+function openFullQR(src) { $('full-qr-img').src = src; $('modal-qr-fullscreen').classList.remove('hidden'); }
+function closeFullQR() { $('modal-qr-fullscreen').classList.add('hidden'); }
+function copyQRUrl() { copyText($('qr-modal-url').innerText, () => alert("링크 주소가 복사되었습니다!")); }
+function copyText(text, done) {
+    const fallback = () => { const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); done(); } catch (e) { alert('복사에 실패했습니다.'); } document.body.removeChild(ta); };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done).catch(fallback); else fallback();
+}
+
+/* ---------------- Gemini AI 평어 ---------------- */
+function getComplimentsText(student) { return (student.compliments || []).map(c => String(c.text || '').trim()).filter(Boolean).join(' / '); }
+async function photoPart(ref) {
+    try {
+        let src = await resolvePhoto(ref);
+        if (!src) return null;
+        if (src.indexOf('data:') !== 0) { // 예전 드라이브 사진: 가능하면 읽어서 보냄 (막히면 글만 보냄)
+            const r = await fetch(src); if (!r.ok) return null;
+            const blob = await r.blob();
+            src = await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => res(null); fr.readAsDataURL(blob); });
+            if (!src) return null;
+        }
+        const m = src.match(/^data:([^;]+);base64,(.*)$/);
+        return m ? { inline_data: { mime_type: m[1], data: m[2] } } : null;
+    } catch (e) { return null; }
+}
+async function generateAIEvaluation(photoRef, comment, item, compText) {
+    if (!appSettings.geminiApiKey) throw new Error("API 키가 없습니다. 설정에서 입력해주세요.");
+    let text = appSettings.aiPrompt + "\n\n[수업 목표]: " + item.objective + "\n[수업 내용]: " + item.content + " (평가기준: " + item.evalCriteria + ")\n[학생 소감]: " + comment;
+    if (compText) text += "\n[친구들의 한 줄 칭찬]: " + compText + "\n(학생 소감과 친구들의 칭찬 내용도 함께 참고하여 평어를 작성해 줘.)";
+    const parts = [{ text }];
+    const img = photoRef ? await photoPart(photoRef) : null;
+    if (img) parts.push(img);
+    const model = appSettings.geminiModel || 'gemini-2.5-flash';
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(appSettings.geminiApiKey)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts }] }) });
+    const json = await res.json().catch(() => ({}));
+    if (json.error) throw new Error(json.error.message);
+    const c = json.candidates && json.candidates[0];
+    if (c && c.content && c.content.parts) return c.content.parts.map(p => p.text || '').join('').trim();
+    return "AI 응답을 생성하지 못했습니다.";
+}
+async function generateSingleAIEval() {
+    if (!appSettings.geminiApiKey) { alert("설정(⚙️) 메뉴에서 Gemini API 키를 입력해주세요!"); return; }
+    const item = getItem(); const st = findSub(item, lightboxSubId); if (!st) return;
+    const btn = $('btn-ai-single'); const orig = btn.innerHTML; btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i>작성중...`; btn.disabled = true;
+    try { $('eval-textarea').value = await generateAIEvaluation($('eval-photoUrl').value, String(st.comment || ''), item, getComplimentsText(st)); }
+    catch (e) { alert("AI 응답 실패: " + e.message); }
+    finally { btn.innerHTML = orig; btn.disabled = false; }
+}
+async function fillMissingAIEvaluations() {
+    if (!appSettings.geminiApiKey) { alert("설정(⚙️) 메뉴에서 발급받으신 Gemini API 키를 먼저 입력해주세요!"); routeTo('settings'); return; }
+    const item = getItem(); if (!item || !item.studentSubmissions.length) { alert("제출한 학생이 없습니다."); return; }
+    const missing = item.studentSubmissions.filter(s => s.photos.length > 0 && !String(s.evaluation || '').trim());
+    if (!missing.length) { alert("누락된 평어가 없습니다! 모든 학생의 평어가 작성되어 있습니다."); return; }
+    const btn = $('btn-fill-ai'); const orig = btn.innerHTML; btn.disabled = true; let ok = 0;
+    for (let i = 0; i < missing.length; i++) {
+        const st = missing[i]; btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-2"></i>작성중(${i + 1}/${missing.length})...`;
+        try {
+            const t = await generateAIEvaluation(st.photos[0], String(st.comment || ''), item, getComplimentsText(st));
+            await FB.fs.setDoc(FB.fs.doc(FB.db, 'pf_classes', item.id, 'evals', st.id), { text: t, updatedAt: Date.now() });
+            ok++;
+        } catch (err) { alert(`'${st.name}' 에러: \n${err.message || err}`); break; }
+    }
+    btn.innerHTML = orig; btn.disabled = false; alert(`총 ${ok}명의 평어가 저장되었습니다!`);
+}
+
+/* ---------------- 평어 표 ---------------- */
+let evalTableRows = [];
+function getSortedEvalRows() {
+    const item = getItem(); if (!item) return [];
+    const map = {};
+    (item.studentSubmissions || []).forEach(s => {
+        if (!s.photos || !s.photos.length) return;
+        const name = String(s.name || '').trim(); if (!name) return;
+        const key = name.replace(/\s+/g, ''); const ev = String(s.evaluation || '').trim();
+        if (!map[key]) map[key] = { name, evals: [] };
+        if (ev && map[key].evals.indexOf(ev) === -1) map[key].evals.push(ev);
+    });
+    return Object.keys(map).map(k => ({ name: map[k].name, evaluation: map[k].evals.join(' ') })).sort((a, b) => a.name.localeCompare(b.name, 'ko-KR', { numeric: true }));
+}
+function openEvalTableModal() {
+    const item = getItem(); if (!item) return;
+    evalTableRows = getSortedEvalRows();
+    if (!evalTableRows.length) { alert('제출한 학생이 없습니다.'); return; }
+    $('eval-table-title').innerText = item.title + ' - 평어 표';
+    $('eval-table-body').innerHTML = evalTableRows.map(r => `<tr><td class="border p-2 font-bold text-center align-top">${escapeHtml(r.name)}</td><td class="border p-2 whitespace-pre-wrap ${r.evaluation ? '' : 'text-rose-400'}">${r.evaluation ? escapeHtml(r.evaluation) : '(평어 없음)'}</td></tr>`).join('');
+    $('modal-eval-table').classList.remove('hidden');
+}
+function closeEvalTableModal() { $('modal-eval-table').classList.add('hidden'); }
+function cleanCell(s) { let t = String(s || '').replace(/[\t\r\n]+/g, ' ').trim(); if (t.indexOf('"') !== -1) t = '"' + t.replace(/"/g, '""') + '"'; return t; }
+function copyEvalTable() {
+    const lines = []; if ($('eval-copy-header').checked) lines.push('이름\t평어');
+    evalTableRows.forEach(r => lines.push(cleanCell(r.name) + '\t' + cleanCell(r.evaluation)));
+    copyText(lines.join('\n'), () => showToast('복사 완료! 구글 시트에 Ctrl+V 하세요.'));
+}
+
+/* ---------------- 학생별 모아보기 ---------------- */
+function openStudentArchiveModal() {
+    const studentName = prompt("학기말 모아볼 학생의 이름을 입력하세요 (예: 홍길동):");
+    if (!studentName || !studentName.trim()) return;
+    const q = studentName.replace(/\s+/g, '').toLowerCase();
+    const archive = [];
+    state.portfolios.slice().sort((a, b) => String(a.date).localeCompare(String(b.date))).forEach(p => {
+        (p.studentSubmissions || []).forEach(s => {
+            const n = String(s.name || '').replace(/\s+/g, '').toLowerCase();
+            if (n && n.indexOf(q) !== -1 && s.photos.length) archive.push({ classTitle: p.title, subject: p.subject || '공통', date: p.date, photos: s.photos, comment: s.comment, evaluation: s.evaluation, compliments: s.compliments });
+        });
+    });
+    if (!archive.length) { alert(`'${studentName}' 학생이 제출한 작품이나 기록을 찾지 못했습니다.`); return; }
+    $('archive-modal-title').innerText = `[${studentName}] 학생 개인 포트폴리오 및 성장 기록`;
+    let html = `<div class="bg-white p-6 rounded-2xl border-2 border-indigo-100 shadow-sm text-center mb-6"><h2 class="text-2xl font-bold text-slate-800 mb-1">🎓 ${escapeHtml(studentName)} 학생 포트폴리오 모음집</h2><p class="text-sm text-slate-500">총 <b>${archive.length}개</b>의 수업 활동 기록 및 평가 내역입니다.</p></div>`;
+    archive.forEach((it, idx) => {
+        const photos = `<div class="grid grid-cols-2 sm:grid-cols-3 gap-3 my-3">${it.photos.map(r => imgHtml(r, 'w-full h-48 object-cover rounded-xl border border-slate-200 shadow-sm')).join('')}</div>`;
+        const comps = it.compliments && it.compliments.length ? `<div class="mt-2 bg-rose-50 p-3 rounded-xl border border-rose-100"><h5 class="text-xs font-bold text-rose-600 mb-1"><i class="fa-solid fa-heart mr-1"></i>친구들의 칭찬</h5><div class="space-y-1">${it.compliments.map(c => `<div class="text-xs text-slate-700"><b>${escapeHtml(c.writer || '친구')}:</b> ${escapeHtml(c.text)}</div>`).join('')}</div></div>` : '';
+        html += `<div class="print-card bg-white p-6 rounded-2xl border border-slate-200 shadow-md space-y-4"><div class="flex justify-between items-start border-b pb-3"><div><span class="bg-indigo-100 text-indigo-800 text-xs font-bold px-2.5 py-1 rounded-full">${escapeHtml(it.subject)}</span><h3 class="text-lg font-bold text-slate-800 mt-1">${idx + 1}. ${escapeHtml(it.classTitle)}</h3></div><span class="text-xs font-semibold text-slate-400"><i class="fa-regular fa-calendar mr-1"></i>${escapeHtml(formatDisplayDate(it.date))}</span></div><div><h4 class="text-xs font-bold text-slate-500 mb-1"><i class="fa-solid fa-image mr-1"></i>활동 및 작품 사진</h4>${photos}</div><div class="bg-slate-50 p-3 rounded-xl border border-slate-100"><h4 class="text-xs font-bold text-slate-600 mb-1"><i class="fa-solid fa-quote-left mr-1"></i>학생 소감</h4><p class="text-sm text-slate-700 whitespace-pre-wrap">${escapeHtml(it.comment || '소감이 작성되지 않았습니다.')}</p></div><div class="bg-indigo-50/70 p-4 rounded-xl border border-indigo-100"><h4 class="text-xs font-bold text-indigo-800 mb-1"><i class="fa-solid fa-pen-nib mr-1"></i>교사 종합 평어 및 피드백</h4><p class="text-sm font-semibold text-indigo-950 whitespace-pre-wrap">${escapeHtml(it.evaluation || '작성된 평어가 없습니다.')}</p></div>${comps}</div>`;
+    });
+    const box = $('archive-modal-content'); box.innerHTML = html; hydrate(box);
+    $('modal-student-archive').classList.remove('hidden');
+}
+function closeStudentArchiveModal() { $('modal-student-archive').classList.add('hidden'); }
+
+/* ---------------- 백업 · 옮겨오기 ---------------- */
+function exportBackup() {
+    const data = {
+        app: 'edu-portfolio', format: 1, exportedAt: new Date().toISOString(),
+        settings: { title: appSettings.title, themeColor: appSettings.themeColor, categories: appSettings.categories, aiPrompt: appSettings.aiPrompt, geminiModel: appSettings.geminiModel },
+        portfolios: state.portfolios.map(p => ({ title: p.title, category: p.category, reqComment: p.reqComment, date: p.date, subject: p.subject, objective: p.objective, content: p.content, method: p.method, evalCriteria: p.evalCriteria, teacherPhotos: p.teacherPhotos, studentSubmissions: p.studentSubmissions.map(s => ({ name: s.name, comment: s.comment, timestamp: s.timestamp, evaluation: s.evaluation, photos: s.photos, compliments: s.compliments })) }))
+    };
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
+    a.download = '수업포트폴리오_백업_' + new Date().toISOString().slice(0, 10) + '.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    showToast('백업 파일을 내려받았습니다. (사진 원본은 클라우드에 그대로 있습니다)');
+}
+
+async function importBackup(input) {
+    const file = input.files && input.files[0]; input.value = '';
+    if (!file) return;
+    let data;
+    try { data = JSON.parse(await file.text()); } catch (e) { alert('JSON 파일을 읽지 못했습니다.'); return; }
+    if (!data || data.app !== 'edu-portfolio' || !Array.isArray(data.portfolios)) { alert('스마트 수업 포트폴리오 내보내기 파일이 아닙니다.'); return; }
+    const exist = new Set(state.portfolios.map(p => p.title));
+    const todo = data.portfolios.filter(p => p.title && !exist.has(p.title));
+    const subN = todo.reduce((n, p) => n + (p.studentSubmissions || []).filter(s => (s.photos || []).length).length, 0);
+    if (!confirm(`수업 ${todo.length}개, 학생 제출 ${subN}건을 가져옵니다.\n(이미 같은 제목이 있는 수업 ${data.portfolios.length - todo.length}개는 건너뜁니다.)\n사진이 모두 지워진 제출물은 가져오지 않습니다.`)) return;
+    const btn = $('btn-import'); const orig = btn.innerHTML; btn.disabled = true;
+    try {
+        const F = FB.fs;
+        if (data.settings && Array.isArray(data.settings.categories) && data.settings.categories.length) {
+            const ids = new Set(appSettings.categories.map(c => c.id));
+            data.settings.categories.forEach(c => { if (c && c.id && !ids.has(c.id)) appSettings.categories.push({ id: c.id, name: c.name, color: c.color }); });
+            if (data.settings.aiPrompt && appSettings.aiPrompt === defaultSettings.aiPrompt) appSettings.aiPrompt = data.settings.aiPrompt;
+            await saveSettingsDoc(); renderCategoryTabs(); renderCategoryOptions();
+        }
+        let done = 0;
+        for (const p of todo) {
+            btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i>가져오는 중 (${++done}/${todo.length})`;
+            const cref = F.doc(F.collection(FB.db, 'pf_classes'));
+            const batch = F.writeBatch(FB.db);
+            const base = Date.parse(p.date) || Date.now();
+            batch.set(cref, { category: p.category || 'general', date: formatDisplayDate(p.date) || '', title: String(p.title), subject: p.subject || '', objective: p.objective || '', content: p.content || '', method: p.method || '', evalCriteria: p.evalCriteria || '', reqComment: p.reqComment === 'false' ? 'false' : 'true', teacherPhotos: (p.teacherPhotos || []).filter(u => /^https?:/.test(u)), createdAt: base });
+            (p.studentSubmissions || []).forEach((s, i) => {
+                const photos = (s.photos || []).filter(u => /^https?:/.test(u));
+                if (!photos.length) return;
+                const sref = F.doc(F.collection(FB.db, 'pf_classes', cref.id, 'subs'));
+                const parsed = Date.parse(String(s.timestamp || '').replace(/\. /g, '-').replace(/\.$/, ''));
+                batch.set(sref, { name: String(s.name || '').slice(0, 40), comment: String(s.comment || ''), photos, ts: String(s.timestamp || ''), createdAt: isNaN(parsed) ? base + i : parsed, compliments: Array.isArray(s.compliments) ? s.compliments.filter(c => c && c.text).map((c, k) => ({ writer: String(c.writer || ''), text: String(c.text || ''), date: String(c.date || ''), at: base + i * 1000 + k })) : [] });
+                if (String(s.evaluation || '').trim()) batch.set(F.doc(FB.db, 'pf_classes', cref.id, 'evals', sref.id), { text: String(s.evaluation), updatedAt: Date.now() });
+            });
+            await batch.commit();
+        }
+        alert(`가져오기 완료! 수업 ${todo.length}개`);
+        routeTo('dashboard');
+    } catch (e) { alert('가져오기 실패: ' + fbErr(e)); }
+    finally { btn.disabled = false; btn.innerHTML = orig; }
+}
