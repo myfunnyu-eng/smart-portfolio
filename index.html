@@ -4,6 +4,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>스마트 수업 포트폴리오 관리 시스템</title>
+    <link rel="manifest" href="manifest.webmanifest">
+    <meta name="theme-color" content="#312e81">
+    <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="수업포트폴리오">
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <style>
@@ -462,6 +469,14 @@
                         <div class="flex space-x-2 pt-4 border-t border-slate-200">
                             <input type="text" id="new-cat-name" placeholder="새 폴더 이름" class="flex-grow border rounded-lg px-3 py-2 text-sm"><input type="color" id="new-cat-color" value="#10b981" class="w-10 h-10 rounded cursor-pointer border-0 p-0"><button onclick="addCategory()" class="bg-slate-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow hover:bg-slate-800">추가</button>
                         </div>
+                    </div>
+                    <div class="bg-emerald-50 p-6 rounded-xl border border-emerald-200 shadow-inner flex flex-col sm:flex-row sm:items-center gap-4">
+                        <img src="icon-192.png" alt="" class="w-16 h-16 rounded-2xl shadow shrink-0">
+                        <div class="flex-grow">
+                            <h3 class="font-bold text-emerald-800"><i class="fa-solid fa-desktop mr-2"></i>바탕화면 앱 아이콘</h3>
+                            <p id="install-desc" class="text-xs text-slate-500 mt-1">바탕화면(휴대폰은 홈 화면)에 아이콘을 만들어, 주소를 치지 않고 앱처럼 바로 엽니다.</p>
+                        </div>
+                        <button id="btn-install" onclick="installApp()" class="bg-emerald-600 text-white px-4 py-2 rounded-lg text-sm font-bold shadow hover:bg-emerald-700 shrink-0"><i class="fa-solid fa-circle-plus mr-1"></i>앱 아이콘 만들기</button>
                     </div>
                     <div class="bg-blue-50 p-6 rounded-xl border border-blue-200 shadow-inner">
                         <h3 class="font-bold text-blue-800 mb-2"><i class="fa-solid fa-database mr-2"></i>데이터 백업 · 옮겨오기</h3>

@@ -160,6 +160,35 @@ function deletePhotoDocs(refs) {
     return Promise.all((refs || []).filter(isFsRef).map(r => FB.fs.deleteDoc(FB.fs.doc(FB.db, 'pf_photos', r.slice(3))).catch(() => {})));
 }
 
+/* ---------------- 바탕화면 앱 아이콘 (앱 설치) ---------------- */
+let deferredInstall = null;
+if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredInstall = e; updateInstallUI(); });
+window.addEventListener('appinstalled', () => { deferredInstall = null; updateInstallUI(); showToast('앱 아이콘이 만들어졌습니다! 바탕화면에서 열어 보세요.'); });
+function isStandaloneApp() { return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true; }
+function updateInstallUI() {
+    const btn = $('btn-install'), desc = $('install-desc'); if (!btn || !desc) return;
+    if (isStandaloneApp()) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-check mr-1"></i>앱으로 실행 중'; btn.classList.add('opacity-60'); desc.innerText = '지금 바탕화면 아이콘(앱)으로 열려 있습니다.'; }
+}
+function installGuideText() {
+    const ua = navigator.userAgent;
+    if (/iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return '아이폰·아이패드는 이렇게 만들어요.\n\n1. 사파리(Safari)로 이 주소를 엽니다.\n2. 아래쪽(또는 위쪽) 공유 버튼(네모에 위 화살표)을 누릅니다.\n3. [홈 화면에 추가]를 누르고 [추가]를 누릅니다.';
+    if (/Android/i.test(ua)) return '안드로이드는 이렇게 만들어요.\n\n1. 크롬 오른쪽 위 ⋮ 메뉴를 누릅니다.\n2. [홈 화면에 추가] 또는 [앱 설치]를 누릅니다.\n(삼성 인터넷: 아래 ≡ 메뉴 → [현재 페이지 추가] → [홈 화면])';
+    if (/Edg\//.test(ua)) return '엣지(Edge)는 이렇게 만들어요.\n\n1. 오른쪽 위 … 메뉴를 누릅니다.\n2. [앱] → [이 사이트를 앱으로 설치]를 누릅니다.\n\n이미 설치했다면 바탕화면이나 시작 메뉴에서 "수업포트폴리오"를 찾아 보세요.';
+    if (/Chrome\//.test(ua)) return '크롬은 이렇게 만들어요.\n\n1. 주소창 오른쪽의 설치 아이콘(모니터에 아래 화살표)을 누르거나,\n2. 오른쪽 위 ⋮ 메뉴 → [전송, 저장, 공유] → [페이지를 앱으로 설치] (또는 [바로가기 만들기] → "창으로 열기" 체크)를 누릅니다.\n\n이미 설치했다면 바탕화면이나 시작 메뉴에서 "수업포트폴리오"를 찾아 보세요.';
+    return '이 브라우저에서는 바로 만들 수 없습니다.\n크롬이나 엣지로 이 주소를 연 뒤 다시 눌러 주세요.';
+}
+async function installApp() {
+    if (isStandaloneApp()) { alert('이미 앱 아이콘으로 열려 있습니다.'); return; }
+    if (deferredInstall) {
+        const ev = deferredInstall; deferredInstall = null;
+        ev.prompt();
+        try { const r = await ev.userChoice; if (r && r.outcome === 'dismissed') showToast('설치를 취소했습니다. 다시 누르면 안내가 나옵니다.'); } catch (e) {}
+        return;
+    }
+    alert(installGuideText());
+}
+
 /* ---------------- 시작 ---------------- */
 window.onload = function () { boot().catch(e => { console.error(e); gate('앱을 시작하지 못했습니다.\n' + (e.message || e), '다시 시도', () => location.reload()); }); };
 
@@ -320,6 +349,7 @@ function routeTo(viewName) {
     else if (viewName === 'settings') {
         $('view-settings').classList.remove('hidden');
         $('set-title').value = appSettings.title; $('set-color').value = appSettings.themeColor; $('set-gemini-key').value = appSettings.geminiApiKey || '';
+        updateInstallUI();
         $('set-gemini-model').value = appSettings.geminiModel || 'gemini-2.5-flash'; $('set-ai-prompt').value = appSettings.aiPrompt; tempBgImage = appSettings.bgImage; renderSettingsCategories();
     }
     else if (viewName === 'teacher-input') { $('view-teacher-input').classList.remove('hidden'); $('t-date').value = new Date().toISOString().split('T')[0]; selectSubject('국어'); }

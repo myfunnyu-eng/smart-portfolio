@@ -1,0 +1,16 @@
+{
+  "name": "스마트 수업 포트폴리오",
+  "short_name": "수업포트폴리오",
+  "description": "수업 사진과 학생 작품, 칭찬, 평어를 모으는 선생님용 포트폴리오",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#312e81",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
