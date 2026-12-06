@@ -8,6 +8,7 @@
  *      pf_classes/{수업}/subs/{제출}    학생 제출물 (이름, 소감, 사진, 칭찬)
  *      pf_classes/{수업}/evals/{제출}   교사 평어 (교사만 — 학생 화면에는 절대 내려가지 않음)
  *      pf_classes/{수업}/pins/{제출}    학생 수정용 비밀번호(해시) — 학생 화면으로는 읽을 수 없음
+ *      pf_roster/main                   학생 명부 (번호·이름만 — 학생 제출 화면의 선택 목록)
  *      pf_photos/{사진}                 사진 (압축한 JPEG)
  *  - 사진 값: "fs:<사진ID>" (파이어베이스) 또는 "https://..." (예전 구글 드라이브 사진)
  * ===================================================================== */
@@ -160,6 +161,59 @@ function deletePhotoDocs(refs) {
     return Promise.all((refs || []).filter(isFsRef).map(r => FB.fs.deleteDoc(FB.fs.doc(FB.db, 'pf_photos', r.slice(3))).catch(() => {})));
 }
 
+/* ---------------- 학생 명부 (번호·이름 고정) ---------------- */
+let roster = [];
+function rosterLabel(s) { return s.no + '번 ' + s.name; }
+function setRoster(list) {
+    roster = (Array.isArray(list) ? list : []).filter(s => s && String(s.name || '').trim()).map(s => ({ no: Number(s.no) || 0, name: String(s.name).trim() })).sort((a, b) => a.no - b.no);
+    const dl = $('roster-list'); if (dl) dl.innerHTML = roster.map(s => `<option value="${escapeHtml(rosterLabel(s))}"></option>`).join('');
+    renderStudentNameSelect();
+}
+function renderStudentNameSelect() {
+    const sel = $('s-name-select'), inp = $('s-name'); if (!sel || !inp) return;
+    if (!roster.length) { sel.classList.add('hidden'); inp.classList.remove('hidden'); return; }
+    const cur = sel.value;
+    sel.innerHTML = '<option value="">👇 내 번호와 이름을 고르세요</option>' + roster.map(s => `<option value="${escapeHtml(rosterLabel(s))}">${escapeHtml(rosterLabel(s))}</option>`).join('') + '<option value="__other">✏️ 명단에 없어요 (모둠·직접 쓰기)</option>';
+    if (cur) sel.value = cur;
+    sel.classList.remove('hidden');
+    onStudentNameSelect();
+}
+function onStudentNameSelect() {
+    const sel = $('s-name-select'), inp = $('s-name');
+    inp.classList.toggle('hidden', !(sel.value === '__other'));
+    if (sel.value === '__other') inp.focus();
+}
+function getStudentName() {
+    const sel = $('s-name-select');
+    if (roster.length && sel && sel.value && sel.value !== '__other') return sel.value;
+    if (roster.length && sel && !sel.value) return '';
+    return $('s-name').value.trim();
+}
+function rosterToText() { return roster.map(s => s.no + ' ' + s.name).join('\n'); }
+function parseRosterText(t) {
+    const out = [], bad = [];
+    String(t || '').split(/\r?\n/).forEach(line => {
+        const l = line.trim(); if (!l) return;
+        const m = l.match(/^(\d+)\s*(?:번|\.|,|\t)?\s*(.+)$/);
+        if (m && m[2].trim()) out.push({ no: Number(m[1]), name: m[2].trim().slice(0, 30) }); else bad.push(l);
+    });
+    out.sort((a, b) => a.no - b.no);
+    return { out, bad };
+}
+function showRosterSettings() {
+    $('set-roster').value = rosterToText();
+    $('roster-count').innerText = roster.length ? `(현재 ${roster.length}명)` : '(비어 있음)';
+}
+async function saveRoster() {
+    const { out, bad } = parseRosterText($('set-roster').value);
+    if (bad.length) { alert('이 줄은 "번호 이름" 모양이 아니라 저장할 수 없습니다:\n' + bad.slice(0, 5).join('\n')); return; }
+    const nos = out.map(s => s.no); if (new Set(nos).size !== nos.length) { alert('같은 번호가 두 번 있습니다. 확인해 주세요.'); return; }
+    try {
+        await FB.fs.setDoc(FB.fs.doc(FB.db, 'pf_roster', 'main'), { students: out, updatedAt: Date.now() });
+        setRoster(out); showRosterSettings(); showToast(`명부를 저장했습니다. (${out.length}명)`);
+    } catch (e) { alert('명부 저장 실패: ' + fbErr(e)); }
+}
+
 /* ---------------- 바탕화면 앱 아이콘 (앱 설치) ---------------- */
 let deferredInstall = null;
 if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
@@ -256,6 +310,7 @@ async function startTeacher(user) {
     if (sd.exists()) { const bg = appSettings.bgImage; appSettings = { ...defaultSettings, ...sd.data(), bgImage: bg }; cacheSettings(); }
     applyTheme(); renderCategoryTabs(); renderCategoryOptions();
     if ($('account-email')) $('account-email').innerText = user.email;
+    unsubs.push(FB.fs.onSnapshot(FB.fs.doc(FB.db, 'pf_roster', 'main'), s => { setRoster(s.exists() ? s.data().students : []); if (state.currentView === 'settings') showRosterSettings(); }, () => {}));
 
     await new Promise((resolve, reject) => {
         const ready = () => { if (gotClasses && gotSubs && gotEvals) resolve(); };
@@ -318,6 +373,7 @@ async function startStudent() {
     $('student-target-title').innerText = '📌 대상 수업: ' + item.title;
     if (item.reqComment === 'false') { $('s-comment').removeAttribute('required'); $('s-comment-label').innerHTML = '소감/의견 <span class="text-slate-400 text-xs font-normal">(선택)</span>'; }
     const F = FB.fs;
+    try { const rs = await F.getDoc(F.doc(FB.db, 'pf_roster', 'main')); if (rs.exists()) setRoster(rs.data().students); } catch (e) {}
     unsubs.push(F.onSnapshot(F.doc(FB.db, 'pf_classes', SERVER_CLASS_ID), s => {
         if (!s.exists()) return; const d = s.data();
         Object.assign(item, { title: d.title || '', subject: d.subject || '', objective: d.objective || '', content: d.content || '', method: d.method || '', evalCriteria: d.evalCriteria || '', teacherPhotos: d.teacherPhotos || [] });
@@ -349,7 +405,7 @@ function routeTo(viewName) {
     else if (viewName === 'settings') {
         $('view-settings').classList.remove('hidden');
         $('set-title').value = appSettings.title; $('set-color').value = appSettings.themeColor; $('set-gemini-key').value = appSettings.geminiApiKey || '';
-        updateInstallUI();
+        updateInstallUI(); showRosterSettings();
         $('set-gemini-model').value = appSettings.geminiModel || 'gemini-2.5-flash'; $('set-ai-prompt').value = appSettings.aiPrompt; tempBgImage = appSettings.bgImage; renderSettingsCategories();
     }
     else if (viewName === 'teacher-input') { $('view-teacher-input').classList.remove('hidden'); $('t-date').value = new Date().toISOString().split('T')[0]; selectSubject('국어'); }
@@ -714,7 +770,7 @@ async function submitCompliment() {
 /* ---------------- 학생 제출 · 교사 사진 추가 ---------------- */
 async function handleStudentSubmit(e) {
     e.preventDefault(); if (uploadFilesBase64.length === 0) { alert("사진 필수!"); return; }
-    const name = $('s-name').value.trim(); if (!name) return;
+    const name = getStudentName(); if (!name) { alert(roster.length ? '내 번호와 이름을 골라 주세요.' : '이름을 적어 주세요.'); return; }
     const pin = String($('s-pin').value || '').trim();
     if (pin && !/^[0-9]{4}$/.test(pin)) { alert('수정용 비밀번호는 숫자 4자리로 적어 주세요. (적지 않아도 제출할 수 있어요)'); return; }
     const btn = $('student-submit-btn'); btn.disabled = true;
@@ -736,7 +792,7 @@ async function handleStudentSubmit(e) {
     finally { btn.innerHTML = '결과물 제출하기'; btn.disabled = false; }
 }
 function studentSubmitAgain() {
-    $('student-form').reset(); $('s-preview-container').innerHTML = '';
+    $('student-form').reset(); $('s-preview-container').innerHTML = ''; renderStudentNameSelect();
     $('student-form-wrap').classList.remove('hidden'); $('student-done').classList.add('hidden');
     state.isGalleryMode = false; routeTo('student-submit');
 }

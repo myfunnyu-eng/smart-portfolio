@@ -470,6 +470,12 @@
                             <input type="text" id="new-cat-name" placeholder="새 폴더 이름" class="flex-grow border rounded-lg px-3 py-2 text-sm"><input type="color" id="new-cat-color" value="#10b981" class="w-10 h-10 rounded cursor-pointer border-0 p-0"><button onclick="addCategory()" class="bg-slate-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow hover:bg-slate-800">추가</button>
                         </div>
                     </div>
+                    <div class="bg-amber-50 p-6 rounded-xl border border-amber-200 shadow-inner">
+                        <h3 class="font-bold text-amber-800 mb-1"><i class="fa-solid fa-list-ol mr-2"></i>학생 명부 <span id="roster-count" class="text-xs font-normal text-slate-500"></span></h3>
+                        <p class="text-xs text-slate-500 mb-3">학생이 작품을 올릴 때 이 명부에서 번호와 이름을 고릅니다. 한 줄에 한 명씩 <b>번호 이름</b>으로 적어 주세요. (예: 3 김철수) 비워 두면 예전처럼 직접 씁니다.</p>
+                        <textarea id="set-roster" rows="6" class="w-full border border-slate-300 rounded-xl px-4 py-2 text-sm font-mono" placeholder="1 홍길동&#10;2 김철수"></textarea>
+                        <button onclick="saveRoster()" id="btn-save-roster" class="mt-2 bg-amber-600 text-white px-4 py-2 rounded-lg text-sm font-bold shadow hover:bg-amber-700"><i class="fa-solid fa-floppy-disk mr-1"></i>명부 저장</button>
+                    </div>
                     <div class="bg-emerald-50 p-6 rounded-xl border border-emerald-200 shadow-inner flex flex-col sm:flex-row sm:items-center gap-4">
                         <img src="icon-192.png" alt="" class="w-16 h-16 rounded-2xl shadow shrink-0">
                         <div class="flex-grow">
@@ -626,7 +632,10 @@
                 </div>
                 <div id="student-form-wrap">
                 <form id="student-form" onsubmit="handleStudentSubmit(event)" class="space-y-5">
-                    <div><label class="block text-sm font-semibold mb-1">이름/모둠명 <span class="text-rose-500">*</span></label><input type="text" id="s-name" required class="w-full border rounded-xl px-4 py-2"></div>
+                    <div><label class="block text-sm font-semibold mb-1">번호와 이름 <span class="text-rose-500">*</span></label>
+                        <select id="s-name-select" onchange="onStudentNameSelect()" class="hidden w-full border rounded-xl px-4 py-2.5 bg-white text-base"></select>
+                        <input type="text" id="s-name" placeholder="이름(또는 모둠명)을 적어 주세요" class="w-full border rounded-xl px-4 py-2 mt-2">
+                    </div>
                     <div><label class="block text-sm font-semibold mb-1">수정용 비밀번호 <span class="text-slate-400 text-xs font-normal">(숫자 4자리 · 나중에 내 작품을 고칠 때 필요해요)</span></label><input type="password" inputmode="numeric" maxlength="4" autocomplete="off" id="s-pin" placeholder="예: 1234" class="w-full border rounded-xl px-4 py-2"></div>
                     <div>
                         <label class="block text-sm font-semibold mb-1">사진 업로드 <span class="text-rose-500">*</span></label>
@@ -664,7 +673,7 @@
                 <form id="teacher-append-form" onsubmit="handleTeacherAppendSubmit(event)" class="space-y-5">
                     <div class="bg-emerald-50 p-4 rounded-xl border border-emerald-200">
                         <label class="block text-sm font-semibold text-emerald-800 mb-1"><i class="fa-solid fa-user-pen mr-1"></i>학생 대신 올리기 <span class="text-xs font-normal text-slate-500">(선택)</span></label>
-                        <input type="text" id="ta-student-name" placeholder="학생 이름을 적으면 그 학생의 작품으로 저장됩니다" class="w-full border rounded-xl px-4 py-2 bg-white">
+                        <input type="text" id="ta-student-name" list="roster-list" autocomplete="off" placeholder="학생 이름을 적으면 그 학생의 작품으로 저장됩니다" class="w-full border rounded-xl px-4 py-2 bg-white">
                         <p class="text-xs text-slate-500 mt-1">비워 두면 '교사 기록' 사진으로 저장됩니다.</p>
                     </div>
                     <div>
@@ -815,7 +824,7 @@
             <button onclick="closeSubEditModal()" class="text-slate-300 hover:text-white text-2xl px-2"><i class="fa-solid fa-xmark"></i></button>
         </div>
         <div class="p-5 space-y-4">
-            <div><label class="block text-sm font-semibold mb-1">이름/번호</label><input type="text" id="sub-edit-name" class="w-full border rounded-xl px-3 py-2"></div>
+            <div><label class="block text-sm font-semibold mb-1">이름/번호</label><input type="text" id="sub-edit-name" list="roster-list" autocomplete="off" class="w-full border rounded-xl px-3 py-2"><datalist id="roster-list"></datalist></div>
             <div><label class="block text-sm font-semibold mb-1">소감</label><textarea id="sub-edit-comment" rows="4" class="w-full border rounded-xl px-3 py-2"></textarea></div>
             <div id="sub-edit-pin-row"><label class="block text-sm font-semibold mb-1">수정용 비밀번호 (제출할 때 정한 숫자 4자리)</label><input type="password" inputmode="numeric" maxlength="4" autocomplete="off" id="sub-edit-pin" class="w-full border rounded-xl px-3 py-2"></div>
         </div>
