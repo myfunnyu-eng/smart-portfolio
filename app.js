@@ -876,37 +876,69 @@ async function generateAIEvaluation(photoRef, comment, item, compText) {
     const parts = [{ text }];
     const img = photoRef ? await photoPart(photoRef) : null;
     if (img) parts.push(img);
-    const model = appSettings.geminiModel || 'gemini-2.5-flash';
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(appSettings.geminiApiKey)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts }] }) });
-    const json = await res.json().catch(() => ({}));
-    if (json.error) throw new Error(json.error.message);
+    const json = await callGemini(parts);
     const c = json.candidates && json.candidates[0];
     if (c && c.content && c.content.parts) return c.content.parts.map(p => p.text || '').join('').trim();
     return "AI 응답을 생성하지 못했습니다.";
+}
+/* 무료 한도 대응: 1분 한도·서버 혼잡이면 기다렸다 같은 모델로 다시, 하루 한도면 다음 모델로 (모델마다 한도가 따로 있음) */
+const AI_FALLBACK_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+const aiDayFull = new Set(JSON.parse(sessionStorage.getItem('pf_ai_dayfull_' + new Date().toDateString()) || '[]'));
+const aiNoModel = new Set(); // 이 키로 쓸 수 없는 모델
+let aiWaitNotice = null; // (초, 사유) => 화면에 기다리는 중 표시
+function aiModels() { return Array.from(new Set([appSettings.geminiModel || 'gemini-2.5-flash'].concat(AI_FALLBACK_MODELS))); }
+async function callGemini(parts) {
+    let lastMsg = '';
+    for (const model of aiModels()) {
+        if (aiDayFull.has(model) || aiNoModel.has(model)) continue;
+        for (let tries = 0; ; tries++) {
+            const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(appSettings.geminiApiKey)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts }] }) });
+            const json = await res.json().catch(() => ({}));
+            if (res.ok && !json.error) return json;
+            const msg = (json.error && json.error.message) || ('오류 ' + res.status); lastMsg = msg;
+            const info = JSON.stringify(json.error || {});
+            if (res.status === 404 || /not found|not supported/i.test(msg)) { aiNoModel.add(model); break; } // 이 키로 쓸 수 없는 모델 → 다음 모델
+            if (res.status === 429 && /PerDay|per day|daily/i.test(info + msg)) { aiDayFull.add(model); sessionStorage.setItem('pf_ai_dayfull_' + new Date().toDateString(), JSON.stringify(Array.from(aiDayFull))); break; }
+            if ((res.status === 429 || res.status === 503 || res.status === 500) && tries < 4) {
+                const m = info.match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/);
+                const sec = Math.min(70, Math.max(5, m ? Math.ceil(Number(m[1])) + 2 : 20 * (tries + 1)));
+                for (let s = sec; s > 0; s--) { if (aiWaitNotice) aiWaitNotice(s, res.status === 429 ? '1분 사용 한도' : 'AI 서버 혼잡'); await new Promise(r => setTimeout(r, 1000)); }
+                continue;
+            }
+            throw new Error(msg); // 키 오류 등 기다려도 안 되는 오류
+        }
+    }
+    const err = new Error('오늘 쓸 수 있는 무료 사용량을 모든 모델에서 다 썼습니다. 내일(오후 5시쯤 이후) 다시 누르면 남은 학생부터 이어서 씁니다.' + (lastMsg ? '\n(마지막 메시지: ' + lastMsg.slice(0, 120) + ')' : ''));
+    err.dayFull = true; throw err;
 }
 async function generateSingleAIEval() {
     if (!appSettings.geminiApiKey) { alert("설정(⚙️) 메뉴에서 Gemini API 키를 입력해주세요!"); return; }
     const item = getItem(); const st = findSub(item, lightboxSubId); if (!st) return;
     const btn = $('btn-ai-single'); const orig = btn.innerHTML; btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i>작성중...`; btn.disabled = true;
+    aiWaitNotice = (s, why) => { btn.innerHTML = `${why} — ${s}초`; };
     try { $('eval-textarea').value = await generateAIEvaluation($('eval-photoUrl').value, String(st.comment || ''), item, getComplimentsText(st)); }
     catch (e) { alert("AI 응답 실패: " + e.message); }
-    finally { btn.innerHTML = orig; btn.disabled = false; }
+    finally { aiWaitNotice = null; btn.innerHTML = orig; btn.disabled = false; }
 }
 async function fillMissingAIEvaluations() {
     if (!appSettings.geminiApiKey) { alert("설정(⚙️) 메뉴에서 발급받으신 Gemini API 키를 먼저 입력해주세요!"); routeTo('settings'); return; }
     const item = getItem(); if (!item || !item.studentSubmissions.length) { alert("제출한 학생이 없습니다."); return; }
     const missing = item.studentSubmissions.filter(s => s.photos.length > 0 && !String(s.evaluation || '').trim());
     if (!missing.length) { alert("누락된 평어가 없습니다! 모든 학생의 평어가 작성되어 있습니다."); return; }
-    const btn = $('btn-fill-ai'); const orig = btn.innerHTML; btn.disabled = true; let ok = 0;
+    const btn = $('btn-fill-ai'); const orig = btn.innerHTML; btn.disabled = true; let ok = 0, stopMsg = '';
     for (let i = 0; i < missing.length; i++) {
         const st = missing[i]; btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-2"></i>작성중(${i + 1}/${missing.length})...`;
+        aiWaitNotice = (s, why) => { btn.innerHTML = `<i class="fa-solid fa-hourglass-half mr-2"></i>${why} — ${s}초 뒤 이어서 (${i + 1}/${missing.length})`; };
         try {
             const t = await generateAIEvaluation(st.photos[0], String(st.comment || ''), item, getComplimentsText(st));
             await FB.fs.setDoc(FB.fs.doc(FB.db, 'pf_classes', item.id, 'evals', st.id), { text: t, updatedAt: Date.now() });
             ok++;
-        } catch (err) { alert(`'${st.name}' 에러: \n${err.message || err}`); break; }
+        } catch (err) { stopMsg = err.dayFull ? err.message : `'${st.name}' 에러: \n${err.message || err}`; break; }
     }
-    btn.innerHTML = orig; btn.disabled = false; alert(`총 ${ok}명의 평어가 저장되었습니다!`);
+    aiWaitNotice = null;
+    btn.innerHTML = orig; btn.disabled = false;
+    const left = missing.length - ok;
+    alert(`총 ${ok}명의 평어가 저장되었습니다!` + (left ? `\n남은 학생 ${left}명은 다시 누르면 이어서 씁니다.` : '') + (stopMsg ? '\n\n' + stopMsg : ''));
 }
 
 /* ---------------- 평어 표 ---------------- */
