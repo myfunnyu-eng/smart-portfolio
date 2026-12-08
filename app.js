@@ -233,7 +233,7 @@ function pickStudent(title, desc, multi) {
     $('pick-other').value = '';
     $('pick-multi-bar').classList.toggle('hidden', !multi); $('pick-other-label').innerText = multi ? '추가' : '확인'; updatePickMulti();
     $('pick-grid').innerHTML = roster.length
-        ? roster.map((s, i) => `<button onclick="pickRoster(${i})" data-pick="${i}" class="text-left px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-300 text-sm font-bold text-slate-700"><span class="text-indigo-500 mr-1">${s.no}</span>${escapeHtml(s.name)}</button>`).join('')
+        ? roster.map((s, i) => `<button onclick="pickRoster(${i})" data-pick="${i}" class="text-left px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-300 text-sm font-bold text-slate-700"><i class="pick-check fa-solid fa-check mr-1"></i><span class="pick-no text-indigo-500 mr-1">${s.no}</span>${escapeHtml(s.name)}</button>`).join('')
         : '<p class="col-span-full text-sm text-slate-400">학생 명부가 비어 있어요. 아래에 이름을 직접 쓰거나, 설정(⚙️) → 학생 명부를 먼저 넣어 주세요.</p>';
     $('modal-pick-student').classList.remove('hidden');
     if (!roster.length) setTimeout(() => $('pick-other').focus(), 50);
@@ -257,12 +257,12 @@ function pickOther() {
 }
 function updatePickMulti() {
     document.querySelectorAll('#pick-grid [data-pick]').forEach(b => {
-        const on = pickSel.some(x => x.label === rosterLabel(roster[b.dataset.pick]));
-        b.style.background = on ? '#312e81' : ''; b.style.color = on ? '#fff' : ''; b.style.borderColor = on ? '#312e81' : '';
+        b.classList.toggle('pick-on', pickSel.some(x => x.label === rosterLabel(roster[b.dataset.pick])));
     });
     if (!pickMulti) return;
-    $('pick-multi-info').innerText = pickSel.length ? pickSel.map(x => x.label).join(', ') : '아직 아무도 고르지 않았어요.';
-    $('pick-multi-ok').innerText = pickSel.length ? `${pickSel.length}명 고르기 끝` : '고르기 끝';
+    $('pick-multi-info').innerText = pickSel.length ? '✔ ' + pickSel.map(x => x.label).join(', ') : '함께한 학생을 모두 눌러 고르세요. (다시 누르면 빠져요)';
+    $('pick-multi-ok').innerText = pickSel.length ? `${pickSel.length}명으로 정하기` : '고르기 끝';
+    $('pick-multi-ok').disabled = !pickSel.length;
 }
 function pickMultiDone() { if (!pickSel.length) { alert('학생을 한 명 이상 골라 주세요.'); return; } closePickStudent(pickSel.slice()); }
 async function pickForAppend() {

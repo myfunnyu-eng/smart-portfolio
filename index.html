@@ -21,6 +21,13 @@
         @media (min-width: 1024px) { .gallery-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
         .smooth-transition { transition: all 0.3s ease; }
         details > summary::-webkit-details-marker { display: none; }
+        /* 학생 고르기 창: 고른 학생 표시 (테마 색보다 우선) */
+        #pick-grid button.pick-on { background-color:#312e81 !important; color:#fff !important; border-color:#312e81 !important; }
+        #pick-grid button.pick-on .pick-no { color:#c7d2fe !important; }
+        #pick-grid button .pick-check { display:none; }
+        .pick-done { background-color:#312e81 !important; color:#fff !important; border:0 !important; box-shadow:none !important; }
+        .pick-done:disabled { opacity:.45; }
+        #pick-grid button.pick-on .pick-check { display:inline; }
         .zoomable-image { transition: transform 0.1s linear; transform-origin: center center; cursor: grab; user-select: none; }
         .zoomable-image:active { cursor: grabbing; }
         .category-tab.active { border-bottom: 3px solid; font-weight: bold; }
@@ -881,10 +888,10 @@
                 <input type="text" id="pick-other" placeholder="명단에 없으면 직접 쓰기 (모둠 등)" class="flex-grow border rounded-xl px-3 py-2 text-sm" onkeydown="if (event.key === 'Enter') pickOther()">
                 <button onclick="pickOther()" class="bg-white border border-slate-300 text-slate-700 font-bold px-4 py-2 rounded-xl text-sm hover:bg-slate-50"><span id="pick-other-label">확인</span></button>
             </div>
-            <div id="pick-multi-bar" class="hidden mt-3 flex items-center justify-between gap-2">
-                <span id="pick-multi-info" class="text-sm text-slate-500"></span>
-                <button onclick="pickMultiDone()" id="pick-multi-ok" class="text-white font-bold px-5 py-2 rounded-xl text-sm shadow" style="background:#312e81;box-shadow:none">고르기 끝</button>
-            </div>
+        </div>
+        <div id="pick-multi-bar" class="hidden shrink-0 border-t bg-indigo-50 px-4 py-3 flex items-center justify-between gap-3">
+            <span id="pick-multi-info" class="text-sm text-slate-600 min-w-0 truncate"></span>
+            <button onclick="pickMultiDone()" id="pick-multi-ok" class="pick-done shrink-0 font-bold px-5 py-2.5 rounded-xl text-sm">고르기 끝</button>
         </div>
     </div>
 </div>
