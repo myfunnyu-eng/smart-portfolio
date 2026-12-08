@@ -392,7 +392,7 @@ function routeTo(viewName) {
     if (IS_STUDENT && ['dashboard', 'settings', 'teacher-input', 'teacher-append'].includes(viewName)) return;
     document.querySelectorAll('.view-section').forEach(el => el.classList.add('hidden'));
     ['modal-qr-display', 'modal-qr-fullscreen', 'modal-new-class', 'modal-lightbox', 'modal-edit-sub'].forEach(id => $(id).classList.add('hidden'));
-    lightboxSubId = null;
+    lightboxSubId = null; closePopMenus();
     if (viewName !== 'teacher-append') appendFromPC = false;
     state.currentView = viewName;
     uploadFilesBase64 = [];
@@ -417,7 +417,7 @@ function routeTo(viewName) {
             document.querySelectorAll('.admin-only').forEach(el => el.classList.add('hidden'));
             if (returnBtn) returnBtn.classList.toggle('hidden', IS_STUDENT);
         } else {
-            badge.className = "bg-slate-700 text-white px-3 py-1 rounded-full text-xs font-bold"; badge.innerHTML = "🛠️ 교사 관리자 모드";
+            badge.className = "hidden"; badge.innerHTML = "";
             document.querySelectorAll('.admin-only').forEach(el => el.classList.remove('hidden'));
             if (returnBtn) returnBtn.classList.add('hidden');
         }
@@ -552,6 +552,16 @@ async function saveClassEdit() {
     finally { btn.disabled = false; btn.innerHTML = '수정 저장'; }
 }
 
+function deleteCurrentClass() { const it = getItem(); if (it) deletePortfolio(it.id); }
+// 작은 펼침 메뉴 (⋯ 더보기, 사진 추가)
+function closePopMenus() { document.querySelectorAll('.pop-menu').forEach(m => m.classList.add('hidden')); }
+function togglePopMenu(ev, id) {
+    ev.stopPropagation();
+    const m = $(id), open = m.classList.contains('hidden');
+    closePopMenus(); if (open) m.classList.remove('hidden');
+}
+document.addEventListener('click', e => { if (!e.target.closest('.pop-menu')) closePopMenus(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closePopMenus(); });
 async function deletePortfolio(id) {
     const item = state.portfolios.find(p => p.id === id); if (!item) return;
     if (!confirm(`'${item.title}' 수업을 완전히 삭제할까요?\n학생 제출물 ${(item.studentSubmissions || []).length}건, 평어, 사진이 모두 지워지며 되돌릴 수 없습니다.`)) return;
@@ -576,6 +586,7 @@ function syncStudentData() { rebuildPortfolios(); renderDetail(); showToast('실
 /* ---------------- 상세 · 갤러리 ---------------- */
 function renderDetail() {
     const item = getItem(); if (!item) return;
+    if ($('btn-qr-main')) $('btn-qr-main').style.backgroundColor = appSettings.themeColor || '#312e81';
     const catSelect = $('detail-cat-select');
     catSelect.innerHTML = appSettings.categories.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)} ▼</option>`).join('');
     catSelect.value = item.category || 'general'; catSelect.style.backgroundColor = getCatColor(item.category || 'general');

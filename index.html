@@ -20,6 +20,7 @@
         @media (min-width: 640px) { .gallery-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
         @media (min-width: 1024px) { .gallery-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
         .smooth-transition { transition: all 0.3s ease; }
+        details > summary::-webkit-details-marker { display: none; }
         .zoomable-image { transition: transform 0.1s linear; transform-origin: center center; cursor: grab; user-select: none; }
         .zoomable-image:active { cursor: grabbing; }
         .category-tab.active { border-bottom: 3px solid; font-weight: bold; }
@@ -565,45 +566,71 @@
             <!-- 4. 수업 상세 & 갤러리 뷰 (모든 관리자/AI/학생모드 버튼 부활!) -->
             <div id="view-portfolio-detail" class="view-section hidden space-y-6">
                 <div class="bg-white rounded-2xl shadow-xl p-6 relative">
-                    <!-- 🔽 레이아웃 수정된 부분: flex-1 적용 및 버튼 컨테이너 우측 정렬 -->
-                    <div class="flex flex-col xl:flex-row xl:justify-between xl:items-start gap-6">
-                        <!-- 왼쪽 제목 영역 -->
-                        <div class="flex-1 min-w-0 pr-4">
-                            <div class="flex flex-wrap items-center gap-2 mb-2">
-                                <span id="detail-date" class="bg-indigo-50 text-indigo-700 px-3 py-1 rounded-full text-xs font-bold shrink-0"></span>
-                                <span id="detail-subject" class="bg-blue-50 text-blue-700 px-3 py-1 rounded-full text-xs font-bold shrink-0"></span>
-                                <select id="detail-cat-select" onchange="changePortfolioCategory(this.value)" class="text-xs font-bold text-white px-2 py-1 rounded shadow-sm border-0 cursor-pointer appearance-none outline-none text-center admin-only shrink-0"></select>
-                                <span id="mode-badge" class="bg-slate-700 text-white px-3 py-1 rounded-full text-xs font-bold shrink-0">🛠️ 교사 관리자 모드</span>
-                            </div>
-                            <h2 id="detail-title" class="text-3xl font-bold text-slate-800 break-keep"></h2>
+                    <!-- 맨 위: 목록으로 · 더보기 -->
+                    <div class="flex items-center justify-between mb-3">
+                        <div>
+                            <button onclick="routeTo('dashboard')" class="teacher-only text-slate-500 hover:text-slate-900 font-bold text-sm px-2 py-1 -ml-2 rounded-lg hover:bg-slate-100"><i class="fa-solid fa-arrow-left mr-1"></i>수업 목록</button>
                         </div>
-
-                        <!-- 오른쪽 버튼 영역 -->
-                        <div class="flex flex-wrap xl:justify-end gap-2 shrink-0 xl:max-w-2xl">
-                            <button onclick="openEditClassModal()" class="bg-amber-500 text-white font-bold px-4 py-2 rounded-xl shadow hover:bg-amber-600 admin-only"><i class="fa-solid fa-pen-to-square mr-2"></i>수업 정보 수정</button>
-                            <button onclick="openTeacherAppendPC()" class="bg-emerald-600 text-white font-bold px-4 py-2 rounded-xl shadow hover:bg-emerald-700 admin-only"><i class="fa-solid fa-user-pen mr-2"></i>학생 대신 올리기</button>
-                            <button id="btn-fill-ai" onclick="fillMissingAIEvaluations()" class="bg-purple-600 text-white font-bold px-4 py-2 rounded-xl shadow hover:bg-purple-700 admin-only"><i class="fa-solid fa-wand-magic-sparkles mr-2"></i>누락평어</button>
-                            <button onclick="openEvalTableModal()" class="bg-rose-500 text-white font-bold px-4 py-2 rounded-xl shadow hover:bg-rose-600 admin-only"><i class="fa-solid fa-table mr-2"></i>평어 표 복사</button>
-                            <button id="btn-sync" onclick="syncStudentData()" class="bg-blue-600 text-white font-bold px-4 py-2 rounded-xl shadow hover:bg-blue-700 admin-only"><i class="fa-solid fa-rotate mr-2"></i>새로고침</button>
-                            <button onclick="switchToStudentGallery()" class="bg-fuchsia-600 text-white font-bold px-4 py-2 rounded-xl shadow hover:bg-fuchsia-700 admin-only"><i class="fa-solid fa-tv mr-2"></i>TV 감상모드</button>
-                            <button onclick="openQRModal('student')" class="teacher-only bg-emerald-600 text-white font-bold px-4 py-2 rounded-xl shadow hover:bg-emerald-700"><i class="fa-solid fa-user-graduate mr-2"></i>학생모드 QR (제출/감상)</button>
-                            <button onclick="openQRModal('teacher')" class="teacher-only bg-amber-500 text-white font-bold px-4 py-2 rounded-xl shadow hover:bg-amber-600"><i class="fa-solid fa-user-tie mr-2"></i>교사 사진 추가 QR</button>
-                            <button onclick="routeTo('dashboard')" class="teacher-only bg-slate-700 text-white font-bold px-4 py-2 rounded-xl shadow hover:bg-slate-800"><i class="fa-solid fa-arrow-left mr-2"></i>목록</button>
-                            <button id="btn-student-submit-again" onclick="studentSubmitAgain()" class="hidden bg-emerald-600 text-white font-bold px-4 py-2 rounded-xl shadow hover:bg-emerald-700"><i class="fa-solid fa-upload mr-2"></i>작품 제출하러 가기</button>
+                        <div class="admin-only relative">
+                            <button onclick="togglePopMenu(event, 'menu-more')" title="더보기" class="w-9 h-9 rounded-full text-slate-500 hover:bg-slate-100 hover:text-slate-900"><i class="fa-solid fa-ellipsis"></i></button>
+                            <div id="menu-more" class="pop-menu hidden absolute z-30 mt-2 w-60 bg-white border border-slate-200 rounded-xl shadow-xl py-1 text-sm right-0">
+                                <button onclick="closePopMenus(); openEditClassModal()" class="w-full text-left px-4 py-2.5 hover:bg-slate-50 flex items-center gap-2"><i class="fa-solid fa-pen-to-square w-4 text-slate-500"></i>수업 정보 수정</button>
+                                <button onclick="closePopMenus(); deleteCurrentClass()" class="w-full text-left px-4 py-2.5 hover:bg-slate-50 flex items-center gap-2 text-rose-600"><i class="fa-solid fa-trash w-4"></i>수업 삭제</button>
+                            </div>
                         </div>
                     </div>
-                    <!-- 🔼 수정 끝 -->
 
-                    <div class="grid grid-cols-1 sm:grid-cols-4 gap-4 mt-6 pt-4 border-t bg-slate-50 p-4 rounded-xl">
+                    <!-- 제목 -->
+                    <div class="flex flex-wrap items-center gap-2 mb-2">
+                        <span id="detail-date" class="bg-indigo-50 text-indigo-700 px-3 py-1 rounded-full text-xs font-bold shrink-0"></span>
+                        <span id="detail-subject" class="bg-blue-50 text-blue-700 px-3 py-1 rounded-full text-xs font-bold shrink-0"></span>
+                        <select id="detail-cat-select" onchange="changePortfolioCategory(this.value)" class="text-xs font-bold text-white px-2 py-1 rounded shadow-sm border-0 cursor-pointer appearance-none outline-none text-center admin-only shrink-0"></select>
+                        <span id="mode-badge" class="hidden"></span>
+                    </div>
+                    <h2 id="detail-title" class="text-3xl font-bold text-slate-800 break-keep"></h2>
+
+                    <!-- 버튼: 하는 일별로 묶음 -->
+                    <div class="flex flex-wrap gap-x-8 gap-y-4 mt-5">
+                        <div>
+                            <div class="admin-only text-[11px] font-bold text-slate-400 mb-1.5">수업하기</div>
+                            <div class="flex flex-wrap gap-2">
+                                <button id="btn-qr-main" onclick="openQRModal('student')" class="teacher-only text-white font-bold px-5 py-2 rounded-xl shadow hover:opacity-90" style="background-color:#312e81"><i class="fa-solid fa-qrcode mr-2"></i>학생 QR 띄우기</button>
+                                <button onclick="switchToStudentGallery()" class="admin-only bg-white border border-slate-300 text-slate-700 font-bold px-4 py-2 rounded-xl hover:bg-slate-50 hover:border-slate-400 transition-colors"><i class="fa-solid fa-tv mr-2 text-slate-500"></i>TV 감상모드</button>
+                                <button id="btn-student-submit-again" onclick="studentSubmitAgain()" class="hidden bg-emerald-600 text-white font-bold px-5 py-2 rounded-xl shadow hover:bg-emerald-700"><i class="fa-solid fa-upload mr-2"></i>작품 제출하러 가기</button>
+                            </div>
+                        </div>
+                        <div class="admin-only">
+                            <div class="text-[11px] font-bold text-slate-400 mb-1.5">사진 올리기</div>
+                            <div class="relative">
+                                <button onclick="togglePopMenu(event, 'menu-photo')" class="bg-white border border-slate-300 text-slate-700 font-bold px-4 py-2 rounded-xl hover:bg-slate-50 hover:border-slate-400 transition-colors"><i class="fa-solid fa-camera mr-2 text-slate-500"></i>사진 추가<i class="fa-solid fa-chevron-down ml-2 text-xs text-slate-400"></i></button>
+                                <div id="menu-photo" class="pop-menu hidden absolute z-30 mt-2 w-60 bg-white border border-slate-200 rounded-xl shadow-xl py-1 text-sm left-0">
+                                    <button onclick="closePopMenus(); openTeacherAppendPC()" class="w-full text-left px-4 py-2.5 hover:bg-slate-50 flex items-center gap-2"><i class="fa-solid fa-user-pen w-4 text-slate-500"></i><span>학생 대신 올리기 <span class="block text-xs text-slate-400">이 컴퓨터에서 학생 이름으로</span></span></button>
+                                    <button onclick="closePopMenus(); openQRModal('teacher')" class="w-full text-left px-4 py-2.5 hover:bg-slate-50 flex items-center gap-2"><i class="fa-solid fa-mobile-screen w-4 text-slate-500"></i><span>휴대폰으로 올리기 <span class="block text-xs text-slate-400">QR을 찍어 교사 사진·학생 작품</span></span></button>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="admin-only">
+                            <div class="text-[11px] font-bold text-slate-400 mb-1.5">평가</div>
+                            <div class="flex flex-wrap gap-2">
+                                <button id="btn-fill-ai" onclick="fillMissingAIEvaluations()" class="bg-white border border-purple-300 text-purple-700 font-bold px-4 py-2 rounded-xl hover:bg-purple-50 transition-colors"><i class="fa-solid fa-wand-magic-sparkles mr-2"></i>AI 평어 채우기</button>
+                                <button onclick="openEvalTableModal()" class="bg-white border border-slate-300 text-slate-700 font-bold px-4 py-2 rounded-xl hover:bg-slate-50 hover:border-slate-400 transition-colors"><i class="fa-solid fa-table mr-2 text-slate-500"></i>평어 표 복사</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <details id="detail-info" class="mt-5 border-t pt-3 group">
+                        <summary class="cursor-pointer select-none text-sm font-bold text-slate-500 hover:text-slate-800 list-none"><i class="fa-solid fa-chevron-right text-xs mr-1 transition-transform group-open:rotate-90"></i>수업 목표 · 내용 · 방법 · 평가기준</summary>
+                        <div class="grid grid-cols-1 sm:grid-cols-4 gap-4 mt-3 bg-slate-50 p-4 rounded-xl">
                         <div><span class="text-xs font-bold text-indigo-600">목표</span><p id="detail-objective" class="text-sm mt-1 text-slate-700"></p></div>
                         <div><span class="text-xs font-bold text-indigo-600">내용</span><p id="detail-content" class="text-sm mt-1 text-slate-700"></p></div>
                         <div><span class="text-xs font-bold text-indigo-600">방법</span><p id="detail-method" class="text-sm mt-1 text-slate-700"></p></div>
                         <div><span class="text-xs font-bold text-purple-600">평가기준</span><p id="detail-eval-criteria" class="text-sm mt-1 text-purple-800 font-semibold"></p></div>
-                    </div>
+                        </div>
+                    </details>
                 </div>
                 <div class="bg-white rounded-2xl shadow-xl p-6">
                     <div class="flex justify-between items-center mb-6">
-                        <h3 class="text-xl font-bold text-slate-800"><i class="fa-solid fa-images text-indigo-600 mr-2"></i>통합 수업 갤러리 <span id="detail-count" class="text-sm text-emerald-600 ml-2"></span></h3>
+                        <h3 class="text-xl font-bold text-slate-800"><i class="fa-solid fa-images text-indigo-600 mr-2"></i>작품 갤러리 <span id="detail-count" class="text-sm text-emerald-600 ml-2"></span></h3>
                         <div class="flex items-center space-x-3">
                             <select id="detail-sort-select" onchange="renderGalleryGrid()" class="border-2 border-slate-200 rounded-lg px-3 py-1.5 text-sm font-bold text-slate-700 outline-none cursor-pointer">
                                 <option value="time">제출 시간순</option>
