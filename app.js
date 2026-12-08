@@ -157,8 +157,15 @@ async function uploadPhotos(cid, dataUrls, onProgress) {
     }
     return refs;
 }
-function deletePhotoDocs(refs) {
-    return Promise.all((refs || []).filter(isFsRef).map(r => FB.fs.deleteDoc(FB.fs.doc(FB.db, 'pf_photos', r.slice(3))).catch(() => {})));
+// 여러 학생이 함께 나온 사진은 사진 파일 하나를 여러 작품이 같이 씁니다.
+// owner: 지금 사진을 빼는 곳 { subId } 또는 { teacher: 수업id } — 다른 곳에서 아직 쓰는 사진은 지우지 않음. 'force' = 그냥 지움
+function photoUsedElsewhere(ref, owner) {
+    return state.portfolios.some(p =>
+        (!(owner && owner.teacher === p.id) && (p.teacherPhotos || []).includes(ref)) ||
+        (p.studentSubmissions || []).some(s => !(owner && owner.subId === s.id) && (s.photos || []).includes(ref)));
+}
+function deletePhotoDocs(refs, owner) {
+    return Promise.all((refs || []).filter(isFsRef).filter(r => owner === 'force' || !photoUsedElsewhere(r, owner)).map(r => FB.fs.deleteDoc(FB.fs.doc(FB.db, 'pf_photos', r.slice(3))).catch(() => {})));
 }
 
 /* ---------------- 학생 명부 (번호·이름 고정) ---------------- */
@@ -213,6 +220,54 @@ async function saveRoster() {
         await FB.fs.setDoc(FB.fs.doc(FB.db, 'pf_roster', 'main'), { students: out, updatedAt: Date.now() });
         setRoster(out); showRosterSettings(); showToast(`명부를 저장했습니다. (${out.length}명)`);
     } catch (e) { alert('명부 저장 실패: ' + fbErr(e)); }
+}
+
+/* ---------------- 👤 학생 고르기 창 (이름 타이핑 대신 명부에서 한 번 클릭) ---------------- */
+let pickResolve = null, pickMulti = false, pickSel = [];
+// 결과: { label: '3번 김철수', name: '김철수', no: 3 } 또는 직접 쓴 경우 { label: '3모둠', name: '3모둠' }, 닫으면 null
+// multi: true 이면 여러 명을 골라 배열로 돌려줌
+function pickStudent(title, desc, multi) {
+    if (pickResolve) pickResolve(null);
+    pickMulti = !!multi; pickSel = [];
+    $('pick-title').innerText = title; $('pick-desc').innerText = (desc || '') + (multi ? ' 여러 명이 함께 나온 사진이면 모두 눌러 고르세요.' : '');
+    $('pick-other').value = '';
+    $('pick-multi-bar').classList.toggle('hidden', !multi); $('pick-other-label').innerText = multi ? '추가' : '확인'; updatePickMulti();
+    $('pick-grid').innerHTML = roster.length
+        ? roster.map((s, i) => `<button onclick="pickRoster(${i})" data-pick="${i}" class="text-left px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-300 text-sm font-bold text-slate-700"><span class="text-indigo-500 mr-1">${s.no}</span>${escapeHtml(s.name)}</button>`).join('')
+        : '<p class="col-span-full text-sm text-slate-400">학생 명부가 비어 있어요. 아래에 이름을 직접 쓰거나, 설정(⚙️) → 학생 명부를 먼저 넣어 주세요.</p>';
+    $('modal-pick-student').classList.remove('hidden');
+    if (!roster.length) setTimeout(() => $('pick-other').focus(), 50);
+    return new Promise(res => { pickResolve = res; });
+}
+function closePickStudent(v) { $('modal-pick-student').classList.add('hidden'); const r = pickResolve; pickResolve = null; if (r) r(v); }
+function pickRoster(i) {
+    const s = roster[i]; if (!s) return;
+    const v = { label: rosterLabel(s), name: s.name, no: s.no };
+    if (!pickMulti) { closePickStudent(v); return; }
+    const k = pickSel.findIndex(x => x.label === v.label);
+    if (k >= 0) pickSel.splice(k, 1); else pickSel.push(v);
+    updatePickMulti();
+}
+function pickOther() {
+    const v = $('pick-other').value.trim(); if (!v) { $('pick-other').focus(); return; }
+    const o = { label: v.slice(0, 40), name: v.slice(0, 40) };
+    if (!pickMulti) { closePickStudent(o); return; }
+    if (!pickSel.some(x => x.label === o.label)) pickSel.push(o);
+    $('pick-other').value = ''; updatePickMulti();
+}
+function updatePickMulti() {
+    document.querySelectorAll('#pick-grid [data-pick]').forEach(b => {
+        const on = pickSel.some(x => x.label === rosterLabel(roster[b.dataset.pick]));
+        b.style.background = on ? '#312e81' : ''; b.style.color = on ? '#fff' : ''; b.style.borderColor = on ? '#312e81' : '';
+    });
+    if (!pickMulti) return;
+    $('pick-multi-info').innerText = pickSel.length ? pickSel.map(x => x.label).join(', ') : '아직 아무도 고르지 않았어요.';
+    $('pick-multi-ok').innerText = pickSel.length ? `${pickSel.length}명 고르기 끝` : '고르기 끝';
+}
+function pickMultiDone() { if (!pickSel.length) { alert('학생을 한 명 이상 골라 주세요.'); return; } closePickStudent(pickSel.slice()); }
+async function pickForAppend() {
+    const r = await pickStudent('누구 작품으로 올릴까요?', '고른 학생마다 그 학생의 작품으로 저장되고 제출 인원에 들어갑니다.', true);
+    if (r && r.length) $('ta-student-name').value = r.map(x => x.label).join(', ');
 }
 
 /* ---------------- 바탕화면 앱 아이콘 (앱 설치) ---------------- */
@@ -393,7 +448,7 @@ function routeTo(viewName) {
     if (IS_STUDENT && ['dashboard', 'settings', 'teacher-input', 'teacher-append'].includes(viewName)) return;
     document.querySelectorAll('.view-section').forEach(el => el.classList.add('hidden'));
     ['modal-qr-display', 'modal-qr-fullscreen', 'modal-new-class', 'modal-lightbox', 'modal-edit-sub'].forEach(id => $(id).classList.add('hidden'));
-    lightboxSubId = null; closePopMenus();
+    lightboxSubId = null; closePopMenus(); if (pickResolve) closePickStudent(null);
     if (viewName !== 'teacher-append') appendFromPC = false;
     state.currentView = viewName;
     uploadFilesBase64 = [];
@@ -653,9 +708,13 @@ async function rotatePhotoRef(item, p) {
     photoCache.set(nref.id, rotated);
     const newRef = 'fs:' + nref.id;
     // 같은 자리에 새 사진으로 바꿔 끼움 → 학생 태블릿·TV에도 바로 돌아간 사진이 보임
-    if (p.type === 'teacher') await F.updateDoc(F.doc(FB.db, 'pf_classes', item.id), { teacherPhotos: (item.teacherPhotos || []).map(r => r === p.src ? newRef : r) });
-    else { const st = findSub(item, p.subId); if (!st) throw new Error('작품을 찾지 못했습니다.'); await F.updateDoc(F.doc(FB.db, 'pf_classes', item.id, 'subs', st.id), { photos: st.photos.map(r => r === p.src ? newRef : r) }); }
-    await deletePhotoDocs([p.src]);
+    // 같은 사진을 함께 쓰는 작품(여러 학생 사진)도 모두 함께 바꿈
+    const b = F.writeBatch(FB.db); let n = 0;
+    if ((item.teacherPhotos || []).includes(p.src)) { b.update(F.doc(FB.db, 'pf_classes', item.id), { teacherPhotos: item.teacherPhotos.map(r => r === p.src ? newRef : r) }); n++; }
+    (item.studentSubmissions || []).forEach(s => { if ((s.photos || []).includes(p.src)) { b.update(F.doc(FB.db, 'pf_classes', item.id, 'subs', s.id), { photos: s.photos.map(r => r === p.src ? newRef : r) }); n++; } });
+    if (!n) throw new Error('작품을 찾지 못했습니다.');
+    await b.commit();
+    await deletePhotoDocs([p.src], 'force');
     return newRef;
 }
 async function rotateLightboxPhoto() {
@@ -705,7 +764,7 @@ async function deleteIndiPhoto(event, gIdx) {
         if (p.type === 'teacher') {
             if (!confirm('이 교사 기록 사진을 삭제할까요?')) return;
             await F.updateDoc(F.doc(FB.db, 'pf_classes', item.id), { teacherPhotos: F.arrayRemove(p.src) });
-            await deletePhotoDocs([p.src]);
+            await deletePhotoDocs([p.src], { teacher: item.id });
         } else {
             const st = findSub(item, p.subId); if (!st) return;
             if (st.photos.length <= 1) {
@@ -714,7 +773,7 @@ async function deleteIndiPhoto(event, gIdx) {
             } else {
                 if (!confirm('이 사진을 삭제할까요?')) return;
                 await F.updateDoc(F.doc(FB.db, 'pf_classes', item.id, 'subs', st.id), { photos: F.arrayRemove(p.src) });
-                await deletePhotoDocs([p.src]);
+                await deletePhotoDocs([p.src], { subId: st.id });
             }
         }
         closeLightbox(); showToast('삭제되었습니다.');
@@ -725,7 +784,7 @@ async function removeSubmission(item, st) {
     await F.deleteDoc(F.doc(FB.db, 'pf_classes', item.id, 'subs', st.id));
     await F.deleteDoc(F.doc(FB.db, 'pf_classes', item.id, 'evals', st.id)).catch(() => {});
     await F.deleteDoc(pinRef(item.id, st.id)).catch(() => {});
-    await deletePhotoDocs(st.photos);
+    await deletePhotoDocs(st.photos, { subId: st.id });
 }
 async function deleteWholeSubmission() {
     const item = getItem(); const st = findSub(item, lightboxSubId); if (!st) return;
@@ -827,12 +886,13 @@ async function saveSubEdit() {
 /* ---------------- 👤 교사 기록 사진 → 학생 작품으로 옮기기 (제출 인원에 포함) ---------------- */
 async function convertTeacherPhoto() {
     const item = getItem(); const ref = lightboxTeacherRef; if (!item || !ref) return;
-    const name = prompt('이 사진을 어느 학생의 작품으로 옮길까요?\n학생 이름(번호)을 입력하세요.');
-    if (!name || !name.trim()) return;
-    const F = FB.fs; const b = F.writeBatch(FB.db);
-    b.set(F.doc(F.collection(FB.db, 'pf_classes', item.id, 'subs')), { name: name.trim().slice(0, 40), comment: '', photos: [ref], ts: nowText(), createdAt: Date.now(), compliments: [] });
+    const picks = await pickStudent('이 사진을 누구 작품으로 옮길까요?', '고른 학생마다 그 학생의 작품이 되고 제출 인원에 들어갑니다.', true);
+    if (!picks || !picks.length) return;
+    const name = picks.map(x => x.label).join(', ');
+    const F = FB.fs; const b = F.writeBatch(FB.db); const now = Date.now();
+    picks.forEach((x, i) => b.set(F.doc(F.collection(FB.db, 'pf_classes', item.id, 'subs')), { name: x.label.slice(0, 40), comment: '', photos: [ref], ts: nowText(), createdAt: now + i, compliments: [] }));
     b.update(F.doc(FB.db, 'pf_classes', item.id), { teacherPhotos: F.arrayRemove(ref) });
-    try { await b.commit(); closeLightbox(); showToast(`'${name.trim()}' 학생 작품으로 옮겼습니다.`); }
+    try { await b.commit(); closeLightbox(); showToast(`${name} 학생 작품으로 옮겼습니다.`); }
     catch (e) { alert('옮기기 실패: ' + fbErr(e)); }
 }
 function refreshOpenLightbox() {
@@ -903,10 +963,15 @@ async function handleTeacherAppendSubmit(e) {
     const item = getItem(); if (!item) { alert('수업을 찾을 수 없습니다.'); return; }
     const btn = $('teacher-append-btn'); btn.disabled = true;
     try {
-        const onBehalf = String($('ta-student-name').value || '').trim().slice(0, 40);
+        const names = String($('ta-student-name').value || '').split(/\s*,\s*/).map(x => x.trim().slice(0, 40)).filter(Boolean);
+        const onBehalf = names.join(', ');
         const refs = await uploadPhotos(item.id, [...uploadFilesBase64], (i, n) => { btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-2"></i>사진 올리는 중 (${i}/${n})`; });
         const F = FB.fs;
-        if (onBehalf) await F.setDoc(F.doc(F.collection(FB.db, 'pf_classes', item.id, 'subs')), { name: onBehalf, comment: '', photos: refs, ts: nowText(), createdAt: Date.now(), compliments: [] });
+        if (names.length) {
+            const b = F.writeBatch(FB.db); const now = Date.now();
+            names.forEach((nm, i) => b.set(F.doc(F.collection(FB.db, 'pf_classes', item.id, 'subs')), { name: nm, comment: '', photos: refs, ts: nowText(), createdAt: now + i, compliments: [] }));
+            await b.commit();
+        }
         else await F.updateDoc(F.doc(FB.db, 'pf_classes', item.id), { teacherPhotos: F.arrayUnion(...refs) });
         uploadFilesBase64 = []; $('ta-preview-container').innerHTML = ''; $('ta-student-name').value = '';
         if (appendFromPC) { appendFromPC = false; showToast(onBehalf ? `'${onBehalf}' 학생 작품으로 올렸습니다.` : '사진을 추가했습니다.'); state.isGalleryMode = false; routeTo('portfolio-detail'); }
@@ -1074,9 +1139,10 @@ function copyEvalTable() {
 }
 
 /* ---------------- 학생별 모아보기 ---------------- */
-function openStudentArchiveModal() {
-    const studentName = prompt("학기말 모아볼 학생의 이름을 입력하세요 (예: 홍길동):");
-    if (!studentName || !studentName.trim()) return;
+async function openStudentArchiveModal() {
+    const pick = await pickStudent('누구의 포트폴리오를 모아볼까요?', '학기 동안 올린 작품과 평어를 한 번에 모아 봅니다.');
+    if (!pick) return;
+    const studentName = pick.name;
     const q = studentName.replace(/\s+/g, '').toLowerCase();
     const archive = [];
     state.portfolios.slice().sort((a, b) => String(a.date).localeCompare(String(b.date))).forEach(p => {

@@ -705,7 +705,7 @@
                 <form id="teacher-append-form" onsubmit="handleTeacherAppendSubmit(event)" class="space-y-5">
                     <div class="bg-emerald-50 p-4 rounded-xl border border-emerald-200">
                         <label class="block text-sm font-semibold text-emerald-800 mb-1"><i class="fa-solid fa-user-pen mr-1"></i>학생 대신 올리기 <span class="text-xs font-normal text-slate-500">(선택)</span></label>
-                        <input type="text" id="ta-student-name" list="roster-list" autocomplete="off" placeholder="학생 이름을 적으면 그 학생의 작품으로 저장됩니다" class="w-full border rounded-xl px-4 py-2 bg-white">
+                        <div class="flex gap-2"><input type="text" id="ta-student-name" list="roster-list" autocomplete="off" placeholder="학생을 고르면 그 학생의 작품으로 저장됩니다" class="flex-grow min-w-0 border rounded-xl px-4 py-2 bg-white"><button type="button" onclick="pickForAppend()" class="shrink-0 bg-white border border-emerald-300 text-emerald-700 font-bold px-4 py-2 rounded-xl text-sm hover:bg-emerald-50"><i class="fa-solid fa-list-check mr-1"></i>명부에서 고르기</button></div>
                         <p class="text-xs text-slate-500 mt-1">비워 두면 '교사 기록' 사진으로 저장됩니다.</p>
                     </div>
                     <div>
@@ -864,6 +864,27 @@
         <div class="p-4 border-t flex gap-3">
             <button onclick="closeSubEditModal()" class="w-1/3 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold py-2.5 rounded-xl">취소</button>
             <button id="sub-edit-save" onclick="saveSubEdit()" class="w-2/3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 rounded-xl shadow">수정 저장</button>
+        </div>
+    </div>
+</div>
+<!-- 👤 학생 고르기 창 (명부) -->
+<div id="modal-pick-student" class="fixed inset-0 bg-slate-900/70 z-[80] flex items-center justify-center hidden p-4" onclick="if (event.target === this) closePickStudent(null)">
+    <div class="bg-white rounded-2xl max-w-2xl w-full shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+        <div class="bg-indigo-900 text-white p-4 flex justify-between items-center shrink-0">
+            <h3 class="font-bold"><i class="fa-solid fa-user-check mr-2 text-emerald-300"></i><span id="pick-title">학생 고르기</span></h3>
+            <button onclick="closePickStudent(null)" class="text-slate-300 hover:text-white text-2xl px-2"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div class="p-4 overflow-y-auto">
+            <p id="pick-desc" class="text-sm text-slate-500 mb-3"></p>
+            <div id="pick-grid" class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2"></div>
+            <div class="mt-4 pt-3 border-t flex gap-2">
+                <input type="text" id="pick-other" placeholder="명단에 없으면 직접 쓰기 (모둠 등)" class="flex-grow border rounded-xl px-3 py-2 text-sm" onkeydown="if (event.key === 'Enter') pickOther()">
+                <button onclick="pickOther()" class="bg-white border border-slate-300 text-slate-700 font-bold px-4 py-2 rounded-xl text-sm hover:bg-slate-50"><span id="pick-other-label">확인</span></button>
+            </div>
+            <div id="pick-multi-bar" class="hidden mt-3 flex items-center justify-between gap-2">
+                <span id="pick-multi-info" class="text-sm text-slate-500"></span>
+                <button onclick="pickMultiDone()" id="pick-multi-ok" class="text-white font-bold px-5 py-2 rounded-xl text-sm shadow" style="background:#312e81;box-shadow:none">고르기 끝</button>
+            </div>
         </div>
     </div>
 </div>
