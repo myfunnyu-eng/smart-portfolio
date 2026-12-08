@@ -168,6 +168,7 @@ function setRoster(list) {
     roster = (Array.isArray(list) ? list : []).filter(s => s && String(s.name || '').trim()).map(s => ({ no: Number(s.no) || 0, name: String(s.name).trim() })).sort((a, b) => a.no - b.no);
     const dl = $('roster-list'); if (dl) dl.innerHTML = roster.map(s => `<option value="${escapeHtml(rosterLabel(s))}"></option>`).join('');
     renderStudentNameSelect();
+    if (state.currentView === 'portfolio-detail' && getItem()) renderRosterStatus(getItem());
 }
 function renderStudentNameSelect() {
     const sel = $('s-name-select'), inp = $('s-name'); if (!sel || !inp) return;
@@ -587,6 +588,9 @@ function syncStudentData() { rebuildPortfolios(); renderDetail(); showToast('실
 function renderDetail() {
     const item = getItem(); if (!item) return;
     if ($('btn-qr-main')) $('btn-qr-main').style.backgroundColor = appSettings.themeColor || '#312e81';
+    const qrSrc = "https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=4&data=" + encodeURIComponent(BASE_APP_URL + "?view=student_submit&classId=" + encodeURIComponent(item.id));
+    if ($('detail-qr') && $('detail-qr').getAttribute('src') !== qrSrc) $('detail-qr').src = qrSrc;
+    renderRosterStatus(item); placeStickyHead();
     const catSelect = $('detail-cat-select');
     catSelect.innerHTML = appSettings.categories.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)} ▼</option>`).join('');
     catSelect.value = item.category || 'general'; catSelect.style.backgroundColor = getCatColor(item.category || 'general');
@@ -597,6 +601,82 @@ function renderDetail() {
     renderGalleryGrid();
 }
 let galleryPhotos = [];
+// 이름 비교용: [3학년 1반], 3번, 띄어쓰기 등을 빼고 글자만
+function personKey(n) { return String(n || '').replace(/\[[^\]]*\]/g, '').replace(/\d+\s*(학년|반)/g, '').replace(/\d+\s*번/g, '').replace(/[^가-힣A-Za-z]/g, ''); }
+function renderRosterStatus(item) {
+    const box = $('detail-roster'); if (!box) return;
+    const done = new Map();
+    (item.studentSubmissions || []).forEach(s => { if (s.photos && s.photos.length) { const k = personKey(s.name); if (k) done.set(k, (done.get(k) || 0) + s.photos.length); } });
+    if (!roster.length) { box.innerHTML = '<p class="col-span-full text-xs text-slate-400 py-3">설정(⚙️) → 학생 명부를 넣으면 누가 올렸는지 여기에 표시됩니다.</p>'; $('roster-done').innerText = ''; $('roster-extra').innerText = ''; return; }
+    let n = 0; const keys = new Set();
+    box.innerHTML = roster.map(s => {
+        const k = personKey(s.name); keys.add(k); const c = done.get(k) || 0; if (c) n++;
+        return c
+            ? `<button onclick="openStudentFirstPhoto('${escapeHtml(k)}')" title="${escapeHtml(rosterLabel(s))} · 사진 ${c}장" class="truncate text-left text-xs font-bold px-1.5 py-1 rounded-md text-white hover:opacity-85" style="background:#10b981;box-shadow:none;border:0"><span class="opacity-80 mr-0.5">${s.no}</span>${escapeHtml(s.name)}</button>`
+            : `<span title="${escapeHtml(rosterLabel(s))} · 아직 안 올림" class="truncate text-xs px-1.5 py-1 rounded-md bg-slate-100 text-slate-400"><span class="mr-0.5">${s.no}</span>${escapeHtml(s.name)}</span>`;
+    }).join('');
+    $('roster-done').innerText = `${n} / ${roster.length}명`;
+    const extra = Array.from(done.keys()).filter(k => !keys.has(k)).length;
+    $('roster-extra').innerText = extra ? `+ 명단 밖 ${extra}건(모둠 등)` : '';
+}
+function openStudentFirstPhoto(k) {
+    const i = galleryPhotos.findIndex(p => p.type === 'student' && personKey(p.name) === k);
+    if (i >= 0) openLightboxAt(i);
+}
+// 제목 상자를 위쪽 메뉴 바로 아래에 고정
+function placeStickyHead() { const h = $('detail-head'), nav = $('main-nav'); if (h && nav) h.style.top = (nav.offsetHeight + 8) + 'px'; }
+window.addEventListener('resize', () => { if (state.currentView === 'portfolio-detail') placeStickyHead(); });
+
+/* ---------------- 사진 90° 돌리기 (선생님 기기) ---------------- */
+let lightboxIdx = -1, rotating = false;
+function rotateDataUrl(src) {
+    return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => {
+            const c = document.createElement('canvas'); c.width = img.height; c.height = img.width;
+            const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+            x.translate(c.width / 2, c.height / 2); x.rotate(Math.PI / 2); x.drawImage(img, -img.width / 2, -img.height / 2);
+            let out = '';
+            for (const q of [0.85, 0.75, 0.65, 0.55]) { out = c.toDataURL('image/jpeg', q); if (out.length < 900000) break; }
+            resolve(out);
+        };
+        img.onerror = () => reject(new Error('사진을 읽지 못했습니다.'));
+        img.src = src;
+    });
+}
+async function rotatePhotoRef(item, p) {
+    if (!isFsRef(p.src)) { alert('예전 구글 시트 앱에서 올린 사진은 아직 돌릴 수 없어요.\n(예전 사진을 파이어베이스로 옮기면 돌릴 수 있습니다.)'); return null; }
+    const data = await resolvePhoto(p.src); if (!data) throw new Error('사진을 불러오지 못했습니다.');
+    const rotated = await rotateDataUrl(data);
+    const F = FB.fs; const nref = F.doc(F.collection(FB.db, 'pf_photos'));
+    await F.setDoc(nref, { cid: item.id, data: rotated, createdAt: Date.now() });
+    photoCache.set(nref.id, rotated);
+    const newRef = 'fs:' + nref.id;
+    // 같은 자리에 새 사진으로 바꿔 끼움 → 학생 태블릿·TV에도 바로 돌아간 사진이 보임
+    if (p.type === 'teacher') await F.updateDoc(F.doc(FB.db, 'pf_classes', item.id), { teacherPhotos: (item.teacherPhotos || []).map(r => r === p.src ? newRef : r) });
+    else { const st = findSub(item, p.subId); if (!st) throw new Error('작품을 찾지 못했습니다.'); await F.updateDoc(F.doc(FB.db, 'pf_classes', item.id, 'subs', st.id), { photos: st.photos.map(r => r === p.src ? newRef : r) }); }
+    await deletePhotoDocs([p.src]);
+    return newRef;
+}
+async function rotateLightboxPhoto() {
+    const p = galleryPhotos[lightboxIdx]; const item = getItem(); if (!p || !item || rotating) return;
+    const btn = $('btn-rotate'); rotating = true; btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1.5"></i>돌리는 중...';
+    try {
+        const newRef = await rotatePhotoRef(item, p);
+        if (newRef) {
+            p.src = newRef; $('eval-photoUrl').value = newRef; if (lightboxTeacherRef) lightboxTeacherRef = newRef;
+            const img = $('lightbox-img'); img.dataset.ref = newRef; img.src = photoCache.get(newRef.slice(3));
+        }
+    } catch (e) { alert('돌리기 실패: ' + fbErr(e)); }
+    finally { rotating = false; btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-rotate-right mr-1.5"></i>90° 돌리기'; }
+}
+async function rotateFromCard(ev, gIdx) {
+    ev.stopPropagation();
+    const p = galleryPhotos[gIdx]; const item = getItem(); if (!p || !item || rotating) return;
+    const b = ev.currentTarget; rotating = true; b.innerHTML = '<i class="fa-solid fa-spinner fa-spin text-xs"></i>';
+    try { await rotatePhotoRef(item, p); } catch (e) { alert('돌리기 실패: ' + fbErr(e)); }
+    finally { rotating = false; b.innerHTML = '<i class="fa-solid fa-rotate-right text-xs"></i>'; }
+}
 function renderGalleryGrid() {
     const item = getItem(); if (!item) return;
     const grid = $('detail-gallery-grid');
@@ -611,7 +691,8 @@ function renderGalleryGrid() {
     grid.innerHTML = photos.map((photo, gIdx) => {
         const del = state.isGalleryMode ? '' : `<button onclick="deleteIndiPhoto(event, ${gIdx})" class="absolute top-2 right-2 bg-rose-500 text-white w-8 h-8 rounded-full shadow opacity-0 group-hover:opacity-100 transition-opacity z-10 flex items-center justify-center hover:bg-rose-600 hover:scale-110"><i class="fa-solid fa-trash text-xs"></i></button>`;
         const edit = photo.type === 'student' && isTeacherDevice() ? `<button onclick="editSubFromCard(event, ${gIdx})" title="이름·소감 수정" class="absolute top-2 left-2 bg-amber-400 text-white w-8 h-8 rounded-full shadow z-10 flex items-center justify-center hover:bg-amber-500 hover:scale-110"><i class="fa-solid fa-pen text-xs"></i></button>` : '';
-        return `<div class="flex flex-col bg-white rounded-xl overflow-hidden border shadow-sm group relative">${del}${edit}<div class="aspect-[4/3] relative overflow-hidden bg-slate-100 cursor-pointer" onclick="openLightboxAt(${gIdx})">${imgHtml(photo.src, 'w-full h-full object-cover group-hover:scale-105 transition-transform duration-500')}</div><div class="p-3 text-center border-t border-slate-100 bg-white shadow-inner flex justify-center items-center gap-2"><i class="fa-solid ${photo.type === 'teacher' ? 'fa-chalkboard-user text-indigo-500' : 'fa-user text-emerald-500'}"></i><span class="font-bold text-sm text-slate-800">${escapeHtml(photo.name)}</span>${photo.eval && !state.isGalleryMode ? '<i class="fa-solid fa-check-circle text-emerald-500 text-xs" title="평가완료"></i>' : ''}${photo.comp.length > 0 ? `<span class="bg-rose-100 text-rose-600 text-[10px] px-1.5 rounded-full font-bold ml-1"><i class="fa-solid fa-heart text-[8px]"></i> ${photo.comp.length}</span>` : ''}</div></div>`;
+        const rot = isTeacherDevice() ? `<button onclick="rotateFromCard(event, ${gIdx})" title="90° 돌리기" class="absolute ${edit ? 'top-11' : 'top-2'} left-2 bg-white/90 text-slate-700 w-8 h-8 rounded-full shadow z-10 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity hover:bg-white hover:scale-110"><i class="fa-solid fa-rotate-right text-xs"></i></button>` : '';
+        return `<div class="flex flex-col bg-white rounded-xl overflow-hidden border shadow-sm group relative">${del}${edit}${rot}<div class="aspect-[4/3] relative overflow-hidden bg-slate-100 cursor-pointer" onclick="openLightboxAt(${gIdx})">${imgHtml(photo.src, 'w-full h-full object-cover group-hover:scale-105 transition-transform duration-500')}</div><div class="p-3 text-center border-t border-slate-100 bg-white shadow-inner flex justify-center items-center gap-2"><i class="fa-solid ${photo.type === 'teacher' ? 'fa-chalkboard-user text-indigo-500' : 'fa-user text-emerald-500'}"></i><span class="font-bold text-sm text-slate-800">${escapeHtml(photo.name)}</span>${photo.eval && !state.isGalleryMode ? '<i class="fa-solid fa-check-circle text-emerald-500 text-xs" title="평가완료"></i>' : ''}${photo.comp.length > 0 ? `<span class="bg-rose-100 text-rose-600 text-[10px] px-1.5 rounded-full font-bold ml-1"><i class="fa-solid fa-heart text-[8px]"></i> ${photo.comp.length}</span>` : ''}</div></div>`;
     }).join('');
     hydrate(grid);
 }
@@ -665,7 +746,8 @@ function updateTransform() { if (currentZoom === 1) { translateX = 0; translateY
 
 function openLightboxAt(i) {
     const p = galleryPhotos[i]; if (!p) return;
-    lightboxSubId = p.type === 'student' ? p.subId : null;
+    lightboxSubId = p.type === 'student' ? p.subId : null; lightboxIdx = i;
+    $('btn-rotate').classList.toggle('hidden', !isTeacherDevice());
     currentZoom = 1; translateX = 0; translateY = 0; updateTransform();
     const img = $('lightbox-img'); img.dataset.ref = p.src; img.src = PLACEHOLDER;
     resolvePhoto(p.src).then(d => { if (img.dataset.ref === p.src) img.src = d || BROKEN; });
