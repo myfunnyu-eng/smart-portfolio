@@ -599,7 +599,8 @@ function renderGalleryGrid() {
     }
     grid.innerHTML = photos.map((photo, gIdx) => {
         const del = state.isGalleryMode ? '' : `<button onclick="deleteIndiPhoto(event, ${gIdx})" class="absolute top-2 right-2 bg-rose-500 text-white w-8 h-8 rounded-full shadow opacity-0 group-hover:opacity-100 transition-opacity z-10 flex items-center justify-center hover:bg-rose-600 hover:scale-110"><i class="fa-solid fa-trash text-xs"></i></button>`;
-        return `<div class="flex flex-col bg-white rounded-xl overflow-hidden border shadow-sm group relative">${del}<div class="aspect-[4/3] relative overflow-hidden bg-slate-100 cursor-pointer" onclick="openLightboxAt(${gIdx})">${imgHtml(photo.src, 'w-full h-full object-cover group-hover:scale-105 transition-transform duration-500')}</div><div class="p-3 text-center border-t border-slate-100 bg-white shadow-inner flex justify-center items-center gap-2"><i class="fa-solid ${photo.type === 'teacher' ? 'fa-chalkboard-user text-indigo-500' : 'fa-user text-emerald-500'}"></i><span class="font-bold text-sm text-slate-800">${escapeHtml(photo.name)}</span>${photo.eval && !state.isGalleryMode ? '<i class="fa-solid fa-check-circle text-emerald-500 text-xs" title="평가완료"></i>' : ''}${photo.comp.length > 0 ? `<span class="bg-rose-100 text-rose-600 text-[10px] px-1.5 rounded-full font-bold ml-1"><i class="fa-solid fa-heart text-[8px]"></i> ${photo.comp.length}</span>` : ''}</div></div>`;
+        const edit = photo.type === 'student' && isTeacherDevice() ? `<button onclick="editSubFromCard(event, ${gIdx})" title="이름·소감 수정" class="absolute top-2 left-2 bg-amber-400 text-white w-8 h-8 rounded-full shadow z-10 flex items-center justify-center hover:bg-amber-500 hover:scale-110"><i class="fa-solid fa-pen text-xs"></i></button>` : '';
+        return `<div class="flex flex-col bg-white rounded-xl overflow-hidden border shadow-sm group relative">${del}${edit}<div class="aspect-[4/3] relative overflow-hidden bg-slate-100 cursor-pointer" onclick="openLightboxAt(${gIdx})">${imgHtml(photo.src, 'w-full h-full object-cover group-hover:scale-105 transition-transform duration-500')}</div><div class="p-3 text-center border-t border-slate-100 bg-white shadow-inner flex justify-center items-center gap-2"><i class="fa-solid ${photo.type === 'teacher' ? 'fa-chalkboard-user text-indigo-500' : 'fa-user text-emerald-500'}"></i><span class="font-bold text-sm text-slate-800">${escapeHtml(photo.name)}</span>${photo.eval && !state.isGalleryMode ? '<i class="fa-solid fa-check-circle text-emerald-500 text-xs" title="평가완료"></i>' : ''}${photo.comp.length > 0 ? `<span class="bg-rose-100 text-rose-600 text-[10px] px-1.5 rounded-full font-bold ml-1"><i class="fa-solid fa-heart text-[8px]"></i> ${photo.comp.length}</span>` : ''}</div></div>`;
     }).join('');
     hydrate(grid);
 }
@@ -661,7 +662,7 @@ function openLightboxAt(i) {
     lightboxTeacherRef = p.type === 'teacher' ? p.src : null;
     $('btn-sub-edit').classList.toggle('hidden', p.type !== 'student');
     $('btn-to-student').classList.toggle('hidden', !(p.type === 'teacher' && !state.isGalleryMode && !IS_STUDENT));
-    $('btn-sub-edit-label').innerText = state.isGalleryMode ? '내 작품 수정하기' : '작성자·소감 수정';
+    $('btn-sub-edit-label').innerText = isTeacherDevice() ? '이름·소감 수정' : '내 작품 수정하기';
     const icon = p.type === 'teacher' ? 'fa-chalkboard-user text-indigo-500' : 'fa-user text-emerald-500';
     $('lightbox-name').innerHTML = `<i class="fa-solid ${icon} mr-2"></i>${escapeHtml(p.name)}`;
     $('lightbox-comment').innerText = p.type === 'teacher' ? '' : (p.comment || '작성된 소감이 없습니다.');
@@ -682,11 +683,19 @@ function closeLightbox() { lightboxSubId = null; lightboxTeacherRef = null; $('m
 let lightboxTeacherRef = null;
 
 /* ---------------- ✏️ 작품 수정 (선생님: 바로 / 학생: 비밀번호 확인) ---------------- */
+/** 선생님 계정으로 로그인한 기기 (학생 제출 링크가 아닌 화면): 갤러리 화면에서도 비밀번호 없이 고침 */
+function isTeacherDevice() { return !IS_STUDENT && !!state.user; }
+/** 갤러리 카드의 ✏️ 버튼: 확대 보기를 거치지 않고 바로 이름·소감 고치기 */
+function editSubFromCard(event, gIdx) {
+    event.stopPropagation();
+    const p = galleryPhotos[gIdx]; if (!p || p.type !== 'student') return;
+    lightboxSubId = p.subId; openSubEditModal();
+}
 function openSubEditModal() {
     const st = findSub(getItem(), lightboxSubId); if (!st) return;
-    const isStudent = state.isGalleryMode;
+    const isStudent = !isTeacherDevice();
     if (isStudent && !st.hasPin) { alert('이 작품은 비밀번호 없이 올려서 직접 고칠 수 없어요.\n선생님께 수정을 부탁해 주세요.'); return; }
-    $('sub-edit-title').innerText = isStudent ? '내 작품 수정하기' : '작성자·소감 수정 (선생님)';
+    $('sub-edit-title').innerText = isStudent ? '내 작품 수정하기' : '이름·소감 수정 (선생님)';
     $('sub-edit-name').value = String(st.name || '');
     $('sub-edit-comment').value = String(st.comment || '');
     $('sub-edit-pin').value = '';
@@ -696,7 +705,7 @@ function openSubEditModal() {
 function closeSubEditModal() { $('modal-edit-sub').classList.add('hidden'); }
 async function saveSubEdit() {
     const item = getItem(); const st = findSub(item, lightboxSubId); if (!item || !st) return;
-    const isStudent = state.isGalleryMode;
+    const isStudent = !isTeacherDevice();
     const name = $('sub-edit-name').value.trim(), comment = $('sub-edit-comment').value, pin = $('sub-edit-pin').value.trim();
     if (!name) { alert('이름을 입력해 주세요.'); return; }
     if (name.length > 40 || comment.length > 3000) { alert('이름은 40자, 소감은 3000자까지 쓸 수 있어요.'); return; }
