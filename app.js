@@ -186,10 +186,23 @@ function renderStudentNameSelect() {
     sel.classList.remove('hidden');
     onStudentNameSelect();
 }
+let studentFriends = [];
+function renderStudentFriends() {
+    const row = $('s-friends-row'); if (!row) return;
+    row.classList.toggle('hidden', !roster.length);
+    const me = getStudentName(); studentFriends = studentFriends.filter(x => x !== me);
+    $('s-friends').classList.toggle('hidden', !studentFriends.length);
+    $('s-friends').innerText = studentFriends.length ? '👫 함께: ' + studentFriends.join(', ') : '';
+}
+async function pickStudentFriends() {
+    const r = await pickStudent('함께 만든 친구를 골라 주세요', '고른 친구들 포트폴리오에도 이 작품이 똑같이 들어가요.', true, studentFriends);
+    if (r) { studentFriends = r.map(x => x.label); renderStudentFriends(); }
+}
 function onStudentNameSelect() {
     const sel = $('s-name-select'), inp = $('s-name');
     inp.classList.toggle('hidden', !(sel.value === '__other'));
     if (sel.value === '__other') inp.focus();
+    renderStudentFriends();
 }
 function getStudentName() {
     const sel = $('s-name-select');
@@ -226,15 +239,17 @@ async function saveRoster() {
 let pickResolve = null, pickMulti = false, pickSel = [];
 // 결과: { label: '3번 김철수', name: '김철수', no: 3 } 또는 직접 쓴 경우 { label: '3모둠', name: '3모둠' }, 닫으면 null
 // multi: true 이면 여러 명을 골라 배열로 돌려줌
-function pickStudent(title, desc, multi) {
+function pickStudent(title, desc, multi, pre) {
     if (pickResolve) pickResolve(null);
     pickMulti = !!multi; pickSel = [];
+    if (multi && pre && pre.length) roster.forEach(s => { if (pre.includes(rosterLabel(s))) pickSel.push({ label: rosterLabel(s), name: s.name, no: s.no }); });
     $('pick-title').innerText = title; $('pick-desc').innerText = (desc || '') + (multi ? ' 여러 명이 함께 나온 사진이면 모두 눌러 고르세요.' : '');
     $('pick-other').value = '';
     $('pick-multi-bar').classList.toggle('hidden', !multi); $('pick-other-label').innerText = multi ? '추가' : '확인'; updatePickMulti();
     $('pick-grid').innerHTML = roster.length
         ? roster.map((s, i) => `<button onclick="pickRoster(${i})" data-pick="${i}" class="text-left px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-300 text-sm font-bold text-slate-700"><i class="pick-check fa-solid fa-check mr-1"></i><span class="pick-no text-indigo-500 mr-1">${s.no}</span>${escapeHtml(s.name)}</button>`).join('')
         : '<p class="col-span-full text-sm text-slate-400">학생 명부가 비어 있어요. 아래에 이름을 직접 쓰거나, 설정(⚙️) → 학생 명부를 먼저 넣어 주세요.</p>';
+    updatePickMulti();
     $('modal-pick-student').classList.remove('hidden');
     if (!roster.length) setTimeout(() => $('pick-other').focus(), 50);
     return new Promise(res => { pickResolve = res; });
@@ -852,15 +867,24 @@ function openSubEditModal() {
     $('sub-edit-comment').value = String(st.comment || '');
     $('sub-edit-pin').value = '';
     $('sub-edit-pin-row').classList.toggle('hidden', !isStudent);
+    $('sub-edit-pick').classList.toggle('hidden', isStudent || !roster.length);
+    $('sub-edit-multi-hint').classList.toggle('hidden', isStudent);
     $('modal-edit-sub').classList.remove('hidden');
+}
+async function pickForSubEdit() {
+    const cur = $('sub-edit-name').value.split(/\s*,\s*/).map(x => x.trim()).filter(Boolean);
+    const r = await pickStudent('누구 작품인가요?', '함께 만든 학생을 모두 고르면 학생마다 한 작품씩 저장됩니다.', true, cur);
+    if (r && r.length) $('sub-edit-name').value = r.map(x => x.label).join(', ');
 }
 function closeSubEditModal() { $('modal-edit-sub').classList.add('hidden'); }
 async function saveSubEdit() {
     const item = getItem(); const st = findSub(item, lightboxSubId); if (!item || !st) return;
     const isStudent = !isTeacherDevice();
-    const name = $('sub-edit-name').value.trim(), comment = $('sub-edit-comment').value, pin = $('sub-edit-pin').value.trim();
+    const comment = $('sub-edit-comment').value, pin = $('sub-edit-pin').value.trim();
+    const names = isStudent ? [$('sub-edit-name').value.trim()] : [...new Set($('sub-edit-name').value.split(/\s*,\s*/).map(x => x.trim()).filter(Boolean))];
+    const name = names[0] || '';
     if (!name) { alert('이름을 입력해 주세요.'); return; }
-    if (name.length > 40 || comment.length > 3000) { alert('이름은 40자, 소감은 3000자까지 쓸 수 있어요.'); return; }
+    if (names.some(n => n.length > 40) || comment.length > 3000) { alert('이름은 40자, 소감은 3000자까지 쓸 수 있어요.'); return; }
     if (isStudent && !/^[0-9]{4}$/.test(pin)) { alert('비밀번호 숫자 4자리를 입력해 주세요.'); return; }
     const btn = $('sub-edit-save'); btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i>저장 중...';
     const F = FB.fs; const sref = F.doc(FB.db, 'pf_classes', item.id, 'subs', st.id);
@@ -873,10 +897,14 @@ async function saveSubEdit() {
             b.update(sref, { name, comment, editedAt: Date.now() });
             await b.commit();
         } else {
-            await F.updateDoc(sref, { name, comment, editedAt: Date.now() });
+            // 여러 명: 첫 학생은 이 작품, 나머지 학생은 같은 사진으로 새 작품
+            const b = F.writeBatch(FB.db); const now = Date.now();
+            b.update(sref, { name, comment, editedAt: now });
+            names.slice(1).forEach((nm, i) => b.set(F.doc(F.collection(FB.db, 'pf_classes', item.id, 'subs')), { name: nm, comment, photos: st.photos || [], ts: st.ts || nowText(), createdAt: (Number(st.createdAt) || now) + i + 1, compliments: [] }));
+            await b.commit();
         }
         st.name = name; st.comment = comment;
-        closeSubEditModal(); closeLightbox(); renderDetail(); showToast('수정되었습니다.');
+        closeSubEditModal(); closeLightbox(); renderDetail(); showToast(names.length > 1 ? `${names.length}명의 작품으로 나눠 저장했습니다.` : '수정되었습니다.');
     } catch (e) {
         if (isStudent && /permission|not-found/i.test((e.code || '') + e.message)) alert('비밀번호가 맞지 않아요.');
         else alert('수정 실패: ' + fbErr(e));
@@ -939,22 +967,22 @@ async function handleStudentSubmit(e) {
     try {
         const cid = SERVER_CLASS_ID;
         const refs = await uploadPhotos(cid, [...uploadFilesBase64], (i, n) => { btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-2"></i>사진 보내는 중 (${i}/${n})`; });
-        const F = FB.fs;
-        const sref = F.doc(F.collection(FB.db, 'pf_classes', cid, 'subs'));
-        const sub = { name: name.slice(0, 40), comment: $('s-comment').value.slice(0, 3000), photos: refs, ts: nowText(), createdAt: Date.now(), compliments: [] };
-        if (pin) {
-            const b = F.writeBatch(FB.db);
-            b.set(sref, { ...sub, hasPin: true });
-            b.set(pinRef(cid, sref.id), { p: await pinHash(pin) });
-            await b.commit();
-        } else await F.setDoc(sref, sub);
-        uploadFilesBase64 = [];
+        const F = FB.fs; const b = F.writeBatch(FB.db); const now = Date.now(); const h = pin ? await pinHash(pin) : '';
+        // 모둠 작품: 함께 만든 친구마다 같은 사진으로 한 작품씩 (각자 포트폴리오에 나옴)
+        [name, ...studentFriends.filter(x => x !== name)].forEach((nm, i) => {
+            const sref = F.doc(F.collection(FB.db, 'pf_classes', cid, 'subs'));
+            const sub = { name: nm.slice(0, 40), comment: $('s-comment').value.slice(0, 3000), photos: refs, ts: nowText(), createdAt: now + i, compliments: [] };
+            if (pin) { b.set(sref, { ...sub, hasPin: true }); b.set(pinRef(cid, sref.id), { p: h }); }
+            else b.set(sref, sub);
+        });
+        await b.commit();
+        uploadFilesBase64 = []; studentFriends = [];
         $('student-form-wrap').classList.add('hidden'); $('student-done').classList.remove('hidden');
     } catch (err) { alert("전송 실패: " + fbErr(err)); }
     finally { btn.innerHTML = '결과물 제출하기'; btn.disabled = false; }
 }
 function studentSubmitAgain() {
-    $('student-form').reset(); $('s-preview-container').innerHTML = ''; renderStudentNameSelect();
+    $('student-form').reset(); $('s-preview-container').innerHTML = ''; studentFriends = []; renderStudentNameSelect();
     $('student-form-wrap').classList.remove('hidden'); $('student-done').classList.add('hidden');
     state.isGalleryMode = false; routeTo('student-submit');
 }

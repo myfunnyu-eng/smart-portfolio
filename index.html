@@ -28,6 +28,7 @@
         .pick-done { background-color:#312e81 !important; color:#fff !important; border:0 !important; box-shadow:none !important; }
         .pick-done:disabled { opacity:.45; }
         #pick-grid button.pick-on .pick-check { display:inline; }
+        .pick-open { background-color:#eef2ff !important; color:#312e81 !important; border:1px solid #a5b4fc !important; box-shadow:none !important; }
         .zoomable-image { transition: transform 0.1s linear; transform-origin: center center; cursor: grab; user-select: none; }
         .zoomable-image:active { cursor: grabbing; }
         .category-tab.active { border-bottom: 3px solid; font-weight: bold; }
@@ -674,6 +675,10 @@
                     <div><label class="block text-sm font-semibold mb-1">번호와 이름 <span class="text-rose-500">*</span></label>
                         <select id="s-name-select" onchange="onStudentNameSelect()" class="hidden w-full border rounded-xl px-4 py-2.5 bg-white text-base"></select>
                         <input type="text" id="s-name" placeholder="이름(또는 모둠명)을 적어 주세요" class="w-full border rounded-xl px-4 py-2 mt-2">
+                        <div id="s-friends-row" class="hidden mt-2">
+                            <button type="button" onclick="pickStudentFriends()" class="pick-open w-full font-bold px-4 py-2.5 rounded-xl text-sm"><i class="fa-solid fa-user-plus mr-1"></i>함께 만든 친구 고르기 (모둠 작품)</button>
+                            <p id="s-friends" class="hidden text-sm font-bold text-indigo-800 mt-2"></p>
+                        </div>
                     </div>
                     <div><label class="block text-sm font-semibold mb-1">수정용 비밀번호 <span class="text-slate-400 text-xs font-normal">(숫자 4자리 · 나중에 내 작품을 고칠 때 필요해요)</span></label><input type="password" inputmode="numeric" maxlength="4" autocomplete="off" id="s-pin" placeholder="예: 1234" class="w-full border rounded-xl px-4 py-2"></div>
                     <div>
@@ -864,7 +869,7 @@
             <button onclick="closeSubEditModal()" class="text-slate-300 hover:text-white text-2xl px-2"><i class="fa-solid fa-xmark"></i></button>
         </div>
         <div class="p-5 space-y-4">
-            <div><label class="block text-sm font-semibold mb-1">이름/번호</label><input type="text" id="sub-edit-name" list="roster-list" autocomplete="off" class="w-full border rounded-xl px-3 py-2"><datalist id="roster-list"></datalist></div>
+            <div><label class="block text-sm font-semibold mb-1">이름/번호</label><div class="flex gap-2"><input type="text" id="sub-edit-name" list="roster-list" autocomplete="off" class="flex-grow min-w-0 border rounded-xl px-3 py-2"><button type="button" id="sub-edit-pick" onclick="pickForSubEdit()" class="pick-open shrink-0 font-bold px-3 py-2 rounded-xl text-sm"><i class="fa-solid fa-users mr-1"></i>명부에서 고르기</button></div><datalist id="roster-list"></datalist><p id="sub-edit-multi-hint" class="hidden text-xs text-slate-500 mt-1">여러 명을 고르면 같은 사진이 학생마다 한 작품씩 나뉘어 저장되고, 각자 포트폴리오에 나옵니다.</p></div>
             <div><label class="block text-sm font-semibold mb-1">소감</label><textarea id="sub-edit-comment" rows="4" class="w-full border rounded-xl px-3 py-2"></textarea></div>
             <div id="sub-edit-pin-row"><label class="block text-sm font-semibold mb-1">수정용 비밀번호 (제출할 때 정한 숫자 4자리)</label><input type="password" inputmode="numeric" maxlength="4" autocomplete="off" id="sub-edit-pin" class="w-full border rounded-xl px-3 py-2"></div>
         </div>
