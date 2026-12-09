@@ -94,34 +94,34 @@
         display: none !important;
     }
 
-    /* 5. ⭐️ 카드 1개당 A4 1페이지 고정 정렬 */
+    /* 5. ⭐️ A4 한 장에 작품 2개 */
+    #archive-modal-content { display: block !important; }
+    #archive-modal-content > * + * { margin-top: 0 !important; }
+    .print-page {
+        break-after: page !important; page-break-after: always !important;
+        display: flex !important; flex-direction: column !important; gap: 5mm !important;
+    }
+    .print-page:last-child { break-after: auto !important; page-break-after: auto !important; }
     .print-card {
-        page-break-inside: avoid !important;
-        break-inside: avoid !important;
-        page-break-after: always !important; /* 카드 하나가 끝나면 무조건 다음 장으로 넘김 */
-        break-after: page !important;
-        margin-bottom: 0 !important;
-        padding: 20px !important;
-        border: 1px solid #cbd5e1 !important;
-        border-radius: 16px !important;
-        box-shadow: none !important;
-        box-sizing: border-box !important;
-        background: white !important;
+        break-inside: avoid !important; page-break-inside: avoid !important;
+        height: 124mm !important; overflow: hidden !important;
+        margin: 0 !important; padding: 4mm 5mm !important;
+        border: 1px solid #cbd5e1 !important; border-radius: 10px !important;
+        box-shadow: none !important; box-sizing: border-box !important; background: white !important;
     }
+    .print-page.has-head .print-card { height: 118mm !important; }
+    .print-card .ac-photos img { object-fit: contain !important; border-radius: 6px !important; }
+    .print-card .ac-photos.n1 img { height: 96mm !important; }
+    .print-card .ac-photos.n2 img { height: 96mm !important; }
+    .print-card .ac-photos.n4 img { height: 46mm !important; }
+    .print-page.has-head .ac-photos.n1 img, .print-page.has-head .ac-photos.n2 img { height: 90mm !important; }
+    .print-page.has-head .ac-photos.n4 img { height: 43mm !important; }
+    .archive-head { padding: 2mm 4mm !important; margin: 0 !important; border-width: 1px !important; }
+    .archive-head h2 { font-size: 15pt !important; margin: 0 !important; }
+    .archive-head p { font-size: 9pt !important; }
+    .print-card .ac-text p { font-size: 9.5pt !important; line-height: 1.5 !important; }
+    .print-card .ac-text h4, .print-card .ac-text h5 { font-size: 8.5pt !important; }
 
-    /* 6. 사진 및 텍스트 원본 크기 유지 및 또렷한 가독성 보장 */
-    .print-card img {
-        max-height: 220px !important; /* 사진이 시원하게 보이도록 크기 확보 */
-        object-fit: contain !important;
-        border-radius: 10px !important;
-    }
-
-    /* 첫 번째 상단 요약 헤더 도 1페이지 상단에 깔끔하게 배치 */
-    #archive-modal-content > div:first-child {
-        padding: 15px !important;
-        margin-bottom: 20px !important;
-        border-width: 1px !important;
-    }
 }
     </style>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -461,7 +461,14 @@
                         <div class="space-y-4">
                             <div><label class="block text-sm font-semibold text-slate-700 mb-1">Gemini API 키 <span class="text-xs text-slate-400 font-normal">(선생님 계정에만 저장됩니다)</span></label><input type="password" autocomplete="off" id="set-gemini-key" class="w-full border border-slate-300 rounded-xl px-4 py-2"></div>
                             <div><label class="block text-sm font-semibold text-slate-700 mb-1">Gemini 모델 버전</label><input type="text" id="set-gemini-model" class="w-full border border-slate-300 rounded-xl px-4 py-2" placeholder="기본값: gemini-2.5-flash"></div>
-                            <div><label class="block text-sm font-semibold text-slate-700 mb-1">AI 평어 작성 프롬프트</label><textarea id="set-ai-prompt" rows="3" class="w-full border border-slate-300 rounded-xl px-4 py-2 text-sm"></textarea></div>
+                            <div><label class="block text-sm font-semibold text-slate-700 mb-1">AI 평어 작성 프롬프트</label><textarea id="set-ai-prompt" rows="3" class="w-full border border-slate-300 rounded-xl px-4 py-2 text-sm"></textarea><p class="text-xs text-slate-500 mt-1">어떤 프롬프트를 써도 평어는 <b>한 가지만</b>, 학부모님이 읽기 좋은 <b>존댓말</b>로, 제목·설명·여러 예시 없이 나오게 앱이 규칙을 덧붙입니다.</p></div>
+                            <div class="bg-white border border-purple-200 rounded-xl p-4">
+                                <div class="flex flex-wrap items-center justify-between gap-3">
+                                    <div class="text-sm text-slate-700"><b>지금까지 쓴 평어 정리하기</b><span class="block text-xs text-slate-500 mt-0.5">AI가 여러 예시·설명을 함께 써 둔 평어는 <b>예시 1</b>만 남기고, "~함" 말투는 학부모님이 읽기 좋은 존댓말로 바꿉니다. 원래 글은 따로 보관됩니다.</span></div>
+                                    <button type="button" id="btn-tidy-evals" onclick="tidyAllEvaluations()" class="shrink-0 bg-white border border-purple-300 text-purple-700 font-bold px-4 py-2 rounded-xl text-sm hover:bg-purple-50"><i class="fa-solid fa-broom mr-1"></i>평어 정리하기</button>
+                                </div>
+                                <p id="tidy-evals-info" class="text-xs text-slate-500 mt-2"></p>
+                            </div>
                         </div>
                     </div>
                     <div class="bg-slate-50 p-6 rounded-xl border border-slate-200 shadow-inner">
@@ -857,7 +864,7 @@
         </div>
 
         <!-- 본문 구역 (인쇄 시 높이 제한 완해) -->
-        <div id="archive-modal-content" class="p-8 overflow-y-auto space-y-8 bg-slate-50 flex-grow">
+        <div id="archive-modal-content" class="p-6 overflow-y-auto space-y-5 bg-slate-50 flex-grow">
         </div>
     </div>
 </div>

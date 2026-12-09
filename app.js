@@ -1064,17 +1064,76 @@ async function photoPart(ref) {
         return m ? { inline_data: { mime_type: m[1], data: m[2] } } : null;
     } catch (e) { return null; }
 }
+/* 평어 모양 맞추기: AI가 여러 예시·설명·마크다운을 함께 쓴 경우 → 예시 1의 평어 문장만 */
+const EVAL_RULES = "\n\n[작성 규칙 — 꼭 지켜 줘]\n- 평어는 딱 하나만 써. 제목, 번호, '예시 1·옵션' 같은 여러 안, 앞뒤 설명, 팁, 따옴표, 마크다운 기호(**, #, >) 없이 평어 문장만 써.\n- 학부모님이 읽는 글이야. 모든 문장을 '~했습니다', '~입니다', '~돋보였습니다'처럼 정중한 존댓말로 끝내. '~함', '~임', '~음'으로 끝내지 마.\n- 학생 이름은 쓰지 말고, 활동에서 잘한 점을 구체적으로 칭찬해 줘.";
+function cleanEvalText(t) {
+    t = String(t || '').replace(/\r/g, '').trim(); if (!t) return '';
+    const hdr = /^[ \t]*(?:#+\s*|\*\*\s*|\[)*\s*\[?\s*(?:(?:평어|작성)\s*)?(?:예시|옵션|버전|안|Option)\s*\d|^[ \t]*#+\s*\d\.|^[ \t]*\*\*\s*\d\./gm;
+    const ms = [...t.matchAll(hdr)];
+    if (ms.length) { const s = ms[0].index, e = ms.length > 1 ? ms[1].index : t.length; t = t.slice(s, e); const k = t.indexOf('\n'); t = k >= 0 ? t.slice(k + 1) : ''; }
+    const out = [];
+    for (const ln of t.split('\n')) {
+        let x = ln.trim();
+        if (!x || /^[-*_ ]{3,}$/.test(x)) continue;
+        if (/^(#|\*\*\[|\[)/.test(x) && x.length < 80 && !/(니다|함|임|음)\.?\s*$/.test(x)) continue;
+        if (!x.startsWith('>') && x.length < 220 && /(평어입니다|드립니다|드려요|활용해 보세요|활용하시|참고하세요|참고해 주세요|사용하실 수|작성한 (교사용 )?평어|바탕으로 (작성|구성)|제안해 드|정리해 드|아래와 같|다음과 같)/.test(x)) continue;
+        if (/^[*_\s]*\[?\s*(팁|Tip|TIP|참고|💡|작성 포인트|포인트|작성 의도|해설|활용 팁|선생님께)/.test(x) || /^\*[^*\s].*[^*\s]\*$/.test(x)) break;
+        x = x.replace(/^>\s*/, '').replace(/^[*-]\s+/, '').replace(/\*\*/g, '').replace(/^\[[^\]]{0,30}\]\s*/, '').replace(/^["“]|["”]$/g, '');
+        if (out.length && /^[*\s]*\*\*\s*선택\s*[B-Z2-9]/.test(ln.trim())) break;
+        x = x.replace(/^(?:평어\s*)?(?:예시|옵션|버전|선택)\s*[\dA-Z]+\s*(?:\([^)]*\))?\s*[:：.]?\s*/, '');
+        if (!x || (x.length < 60 && /[:：]$/.test(x))) continue;
+        out.push(x);
+    }
+    // 앞뒤에 붙은 안내 문장 빼기 ("~하실 때는 …", "수정하여 사용하시면 …")
+    const sents = out.join(' ').replace(/^["“'](.*)["”']$/, '$1').split(/(?<=[.!?])\s+/);
+    return sents.filter(x => !/(기재하실|사용하시면|수정하여 사용|활용하시|참고하시|선택하여|필요에 따라)/.test(x)).join(' ').trim();
+}
+function isPoliteEval(t) { return /(니다|세요|어요|예요)[.!]?\s*$/.test(String(t || '').trim()); }
 async function generateAIEvaluation(photoRef, comment, item, compText) {
     if (!appSettings.geminiApiKey) throw new Error("API 키가 없습니다. 설정에서 입력해주세요.");
-    let text = appSettings.aiPrompt + "\n\n[수업 목표]: " + item.objective + "\n[수업 내용]: " + item.content + " (평가기준: " + item.evalCriteria + ")\n[학생 소감]: " + comment;
+    let text = appSettings.aiPrompt + EVAL_RULES + "\n\n[수업 목표]: " + item.objective + "\n[수업 내용]: " + item.content + " (평가기준: " + item.evalCriteria + ")\n[학생 소감]: " + comment;
     if (compText) text += "\n[친구들의 한 줄 칭찬]: " + compText + "\n(학생 소감과 친구들의 칭찬 내용도 함께 참고하여 평어를 작성해 줘.)";
     const parts = [{ text }];
     const img = photoRef ? await photoPart(photoRef) : null;
     if (img) parts.push(img);
     const json = await callGemini(parts);
     const c = json.candidates && json.candidates[0];
-    if (c && c.content && c.content.parts) return c.content.parts.map(p => p.text || '').join('').trim();
+    if (c && c.content && c.content.parts) return cleanEvalText(c.content.parts.map(p => p.text || '').join(''));
     return "AI 응답을 생성하지 못했습니다.";
+}
+/* 지금까지 쓴 평어 정리: 예시 1만 남기고, '~함' 말투는 AI로 존댓말로 (원래 글은 before 칸에 보관) */
+async function politeEval(t) {
+    const json = await callGemini([{ text: "다음은 초등학교 선생님이 쓴 평어야. 학부모님이 읽기 좋은 정중한 존댓말('~했습니다', '~입니다')로 바꿔 줘. 내용은 더하거나 빼지 말고, 문장 끝과 표현만 자연스럽게 고쳐. 바꾼 평어 문장만 써 (설명·제목·따옴표·마크다운 없이).\n\n" + t }]);
+    const c = json.candidates && json.candidates[0];
+    const r = c && c.content && c.content.parts ? cleanEvalText(c.content.parts.map(p => p.text || '').join('')) : '';
+    if (!r || r.length < t.length * 0.6 || r.length > t.length * 1.8) throw new Error('AI가 평어를 제대로 바꾸지 못했습니다.');
+    return r;
+}
+async function tidyAllEvaluations() {
+    const list = [];
+    state.portfolios.forEach(p => (p.studentSubmissions || []).forEach(s => { const t = String(s.evaluation || '').trim(); if (t) list.push({ p, s, t, c: cleanEvalText(t) }); }));
+    const needAI = list.filter(x => x.c && !isPoliteEval(x.c));
+    const shape = list.filter(x => x.c !== x.t && (!x.c || isPoliteEval(x.c))); // 빈 칸('💡 평어 작성 필요' 등)은 비워 두면 'AI 평어 채우기'가 새로 씀
+    if (!needAI.length && !shape.length) { alert('정리할 평어가 없습니다. 모두 깔끔한 존댓말이에요.'); return; }
+    if (needAI.length && !appSettings.geminiApiKey) { alert('존댓말로 바꾸려면 위에 Gemini API 키를 먼저 넣어 주세요.'); return; }
+    if (!confirm(`평어 ${list.length}개를 살펴봤어요.\n· 모양만 정리(예시 1만 남김): ${shape.length}개\n· 존댓말로 바꾸기(AI): ${needAI.length}개\n\n원래 글은 따로 보관됩니다. 시작할까요?`)) return;
+    const btn = $('btn-tidy-evals'), info = $('tidy-evals-info'); const orig = btn.innerHTML; btn.disabled = true;
+    const F = FB.fs; let done = 0, stopMsg = '';
+    const save = (x, text) => F.setDoc(F.doc(FB.db, 'pf_classes', x.p.id, 'evals', x.s.id), { text, before: x.t, updatedAt: Date.now() }, { merge: true }).then(() => { x.s.evaluation = text; });
+    try {
+        for (const x of shape) { await save(x, x.c); done++; info.innerText = `정리 중… ${done}개`; }
+        for (let i = 0; i < needAI.length; i++) {
+            const x = needAI[i];
+            btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i>존댓말로 (${i + 1}/${needAI.length})`;
+            aiWaitNotice = (sec, why) => { btn.innerHTML = `${why} — ${sec}초`; };
+            try { await save(x, await politeEval(x.c)); done++; }
+            catch (e) { if (e.dayFull) { stopMsg = e.message; break; } if (/API key|키/i.test(e.message)) { stopMsg = e.message; break; } }
+            info.innerText = `정리 ${done}개 완료 · 존댓말 ${i + 1}/${needAI.length}`;
+        }
+    } catch (e) { stopMsg = fbErr(e); }
+    aiWaitNotice = null; btn.innerHTML = orig; btn.disabled = false;
+    info.innerText = `정리 ${done}개 완료.` + (stopMsg ? ' 남은 평어는 다시 누르면 이어서 합니다.' : '');
+    alert(`평어 ${done}개를 정리했습니다.` + (stopMsg ? '\n\n' + stopMsg + '\n다시 누르면 남은 평어부터 이어서 합니다.' : ''));
 }
 /* 무료 한도 대응: 1분 한도·서버 혼잡이면 기다렸다 같은 모델로 다시, 하루 한도면 다음 모델로 (모델마다 한도가 따로 있음) */
 const AI_FALLBACK_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
@@ -1181,12 +1240,29 @@ async function openStudentArchiveModal() {
     });
     if (!archive.length) { alert(`'${studentName}' 학생이 제출한 작품이나 기록을 찾지 못했습니다.`); return; }
     $('archive-modal-title').innerText = `[${studentName}] 학생 개인 포트폴리오 및 성장 기록`;
-    let html = `<div class="bg-white p-6 rounded-2xl border-2 border-indigo-100 shadow-sm text-center mb-6"><h2 class="text-2xl font-bold text-slate-800 mb-1">🎓 ${escapeHtml(studentName)} 학생 포트폴리오 모음집</h2><p class="text-sm text-slate-500">총 <b>${archive.length}개</b>의 수업 활동 기록 및 평가 내역입니다.</p></div>`;
-    archive.forEach((it, idx) => {
-        const photos = `<div class="grid grid-cols-2 sm:grid-cols-3 gap-3 my-3">${it.photos.map(r => imgHtml(r, 'w-full h-48 object-cover rounded-xl border border-slate-200 shadow-sm')).join('')}</div>`;
-        const comps = it.compliments && it.compliments.length ? `<div class="mt-2 bg-rose-50 p-3 rounded-xl border border-rose-100"><h5 class="text-xs font-bold text-rose-600 mb-1"><i class="fa-solid fa-heart mr-1"></i>친구들의 칭찬</h5><div class="space-y-1">${it.compliments.map(c => `<div class="text-xs text-slate-700"><b>${escapeHtml(c.writer || '친구')}:</b> ${escapeHtml(c.text)}</div>`).join('')}</div></div>` : '';
-        html += `<div class="print-card bg-white p-6 rounded-2xl border border-slate-200 shadow-md space-y-4"><div class="flex justify-between items-start border-b pb-3"><div><span class="bg-indigo-100 text-indigo-800 text-xs font-bold px-2.5 py-1 rounded-full">${escapeHtml(it.subject)}</span><h3 class="text-lg font-bold text-slate-800 mt-1">${idx + 1}. ${escapeHtml(it.classTitle)}</h3></div><span class="text-xs font-semibold text-slate-400"><i class="fa-regular fa-calendar mr-1"></i>${escapeHtml(formatDisplayDate(it.date))}</span></div><div><h4 class="text-xs font-bold text-slate-500 mb-1"><i class="fa-solid fa-image mr-1"></i>활동 및 작품 사진</h4>${photos}</div><div class="bg-slate-50 p-3 rounded-xl border border-slate-100"><h4 class="text-xs font-bold text-slate-600 mb-1"><i class="fa-solid fa-quote-left mr-1"></i>학생 소감</h4><p class="text-sm text-slate-700 whitespace-pre-wrap">${escapeHtml(it.comment || '소감이 작성되지 않았습니다.')}</p></div><div class="bg-indigo-50/70 p-4 rounded-xl border border-indigo-100"><h4 class="text-xs font-bold text-indigo-800 mb-1"><i class="fa-solid fa-pen-nib mr-1"></i>교사 종합 평어 및 피드백</h4><p class="text-sm font-semibold text-indigo-950 whitespace-pre-wrap">${escapeHtml(it.evaluation || '작성된 평어가 없습니다.')}</p></div>${comps}</div>`;
+    const head = `<div class="archive-head bg-white p-4 rounded-2xl border-2 border-indigo-100 shadow-sm text-center"><h2 class="text-xl font-bold text-slate-800">🎓 ${escapeHtml(studentName)} 학생 포트폴리오 모음집</h2><p class="text-sm text-slate-500">총 <b>${archive.length}개</b>의 수업 활동 기록과 선생님 평어입니다.</p></div>`;
+    const cards = archive.map((it, idx) => {
+        // 사진: 1장은 크게, 2장은 나란히, 3장 이상은 4칸 (넘치는 사진은 +N장)
+        const ph = it.photos.slice(0, 4), more = it.photos.length - ph.length;
+        const n = ph.length >= 3 ? 4 : ph.length;
+        const cls = n === 1 ? 'w-full h-72 object-contain bg-slate-50 rounded-xl border border-slate-200' : n === 2 ? 'w-full h-72 object-contain bg-slate-50 rounded-xl border border-slate-200' : 'w-full h-36 object-cover rounded-xl border border-slate-200';
+        const photos = `<div class="ac-photos n${n} grid ${n === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2">${ph.map(r => imgHtml(r, cls)).join('')}</div>${more > 0 ? `<p class="text-[11px] text-slate-400 mt-1">+ 사진 ${more}장 더</p>` : ''}`;
+        const cs = (it.compliments || []).filter(c => c && c.text);
+        const comps = cs.length ? `<div class="bg-rose-50 p-2.5 rounded-xl border border-rose-100"><h5 class="text-xs font-bold text-rose-600 mb-1"><i class="fa-solid fa-heart mr-1"></i>친구들의 칭찬</h5><p class="text-xs text-slate-700">${cs.slice(0, 4).map(c => `<b>${escapeHtml(c.writer || '친구')}</b> ${escapeHtml(c.text)}`).join(' · ')}${cs.length > 4 ? ` 외 ${cs.length - 4}개` : ''}</p></div>` : '';
+        const ev = cleanEvalText(it.evaluation);
+        return `<div class="print-card bg-white p-5 rounded-2xl border border-slate-200 shadow-md">
+<div class="flex justify-between items-center border-b pb-2 mb-3 gap-2"><div class="min-w-0"><span class="bg-indigo-100 text-indigo-800 text-xs font-bold px-2 py-0.5 rounded-full mr-1">${escapeHtml(it.subject)}</span><b class="text-base text-slate-800">${idx + 1}. ${escapeHtml(it.classTitle)}</b></div><span class="text-xs font-semibold text-slate-400 shrink-0"><i class="fa-regular fa-calendar mr-1"></i>${escapeHtml(formatDisplayDate(it.date))}</span></div>
+<div class="grid grid-cols-1 sm:grid-cols-[55%_1fr] gap-4">
+<div>${photos}</div>
+<div class="ac-text space-y-2.5 min-w-0">
+<div class="bg-slate-50 p-2.5 rounded-xl border border-slate-100"><h4 class="text-xs font-bold text-slate-600 mb-1"><i class="fa-solid fa-quote-left mr-1"></i>학생 소감</h4><p class="text-sm text-slate-700 whitespace-pre-wrap">${escapeHtml(String(it.comment || '').trim() || '소감이 작성되지 않았습니다.')}</p></div>
+<div class="bg-indigo-50/70 p-2.5 rounded-xl border border-indigo-100"><h4 class="text-xs font-bold text-indigo-800 mb-1"><i class="fa-solid fa-pen-nib mr-1"></i>선생님 평어</h4><p class="text-sm text-indigo-950 leading-relaxed">${escapeHtml(ev || '작성된 평어가 없습니다.')}</p></div>
+${comps}
+</div></div></div>`;
     });
+    // A4 한 장에 작품 2개씩 (첫 장은 제목과 함께)
+    let html = '';
+    for (let i = 0; i < cards.length; i += 2) html += `<div class="print-page space-y-5${i === 0 ? ' has-head' : ''}">${i === 0 ? head : ''}${cards.slice(i, i + 2).join('')}</div>`;
     const box = $('archive-modal-content'); box.innerHTML = html; hydrate(box);
     $('modal-student-archive').classList.remove('hidden');
 }
