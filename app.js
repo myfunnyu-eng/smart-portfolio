@@ -169,7 +169,8 @@ function deletePhotoDocs(refs, owner) {
 }
 
 /* ---------------- 학생 명부 (번호·이름 고정) ---------------- */
-let roster = [];
+let roster = [], rosterInfo = { grade: '', cls: '' };
+function setRosterInfo(d) { rosterInfo = { grade: String((d && d.grade) || ''), cls: String((d && d.cls) || '') }; }
 function rosterLabel(s) { return s.no + '번 ' + s.name; }
 function setRoster(list) {
     roster = (Array.isArray(list) ? list : []).filter(s => s && String(s.name || '').trim()).map(s => ({ no: Number(s.no) || 0, name: String(s.name).trim() })).sort((a, b) => a.no - b.no);
@@ -222,7 +223,7 @@ function parseRosterText(t) {
     return { out, bad };
 }
 function showRosterSettings() {
-    $('set-roster').value = rosterToText();
+    $('set-roster').value = rosterToText(); $('set-grade').value = rosterInfo.grade; $('set-cls').value = rosterInfo.cls;
     $('roster-count').innerText = roster.length ? `(현재 ${roster.length}명)` : '(비어 있음)';
 }
 async function saveRoster() {
@@ -230,7 +231,9 @@ async function saveRoster() {
     if (bad.length) { alert('이 줄은 "번호 이름" 모양이 아니라 저장할 수 없습니다:\n' + bad.slice(0, 5).join('\n')); return; }
     const nos = out.map(s => s.no); if (new Set(nos).size !== nos.length) { alert('같은 번호가 두 번 있습니다. 확인해 주세요.'); return; }
     try {
-        await FB.fs.setDoc(FB.fs.doc(FB.db, 'pf_roster', 'main'), { students: out, updatedAt: Date.now() });
+        const grade = String($('set-grade').value || '').trim(), cls = String($('set-cls').value || '').trim();
+        await FB.fs.setDoc(FB.fs.doc(FB.db, 'pf_roster', 'main'), { students: out, grade, cls, updatedAt: Date.now() }, { merge: true });
+        setRosterInfo({ grade, cls });
         setRoster(out); showRosterSettings(); showToast(`명부를 저장했습니다. (${out.length}명)`);
     } catch (e) { alert('명부 저장 실패: ' + fbErr(e)); }
 }
@@ -381,7 +384,7 @@ async function startTeacher(user) {
     if (sd.exists()) { const bg = appSettings.bgImage; appSettings = { ...defaultSettings, ...sd.data(), bgImage: bg }; cacheSettings(); }
     applyTheme(); renderCategoryTabs(); renderCategoryOptions();
     if ($('account-email')) $('account-email').innerText = user.email;
-    unsubs.push(FB.fs.onSnapshot(FB.fs.doc(FB.db, 'pf_roster', 'main'), s => { setRoster(s.exists() ? s.data().students : []); if (state.currentView === 'settings') showRosterSettings(); }, () => {}));
+    unsubs.push(FB.fs.onSnapshot(FB.fs.doc(FB.db, 'pf_roster', 'main'), s => { setRosterInfo(s.exists() ? s.data() : null); setRoster(s.exists() ? s.data().students : []); if (state.currentView === 'settings') showRosterSettings(); }, () => {}));
 
     await new Promise((resolve, reject) => {
         const ready = () => { if (gotClasses && gotSubs && gotEvals) resolve(); };
@@ -885,7 +888,7 @@ async function saveSubEdit() {
     const name = names[0] || '';
     if (!name) { alert('이름을 입력해 주세요.'); return; }
     if (names.some(n => n.length > 40) || comment.length > 3000) { alert('이름은 40자, 소감은 3000자까지 쓸 수 있어요.'); return; }
-    if (isStudent && !/^[0-9]{4}$/.test(pin)) { alert('비밀번호 숫자 4자리를 입력해 주세요.'); return; }
+    if (isStudent && !/^[0-9]{4,6}$/.test(pin)) { alert('비밀번호 숫자를 입력해 주세요.'); return; }
     const btn = $('sub-edit-save'); btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i>저장 중...';
     const F = FB.fs; const sref = F.doc(FB.db, 'pf_classes', item.id, 'subs', st.id);
     try {
@@ -1017,6 +1020,102 @@ async function handleTeacherAppendSubmit(e) {
         else alert(onBehalf ? `'${onBehalf}' 학생 작품으로 올렸습니다! PC 화면에도 바로 나타납니다.` : '사진 추가 완료! PC 화면에도 바로 나타납니다.');
     } catch (err) { alert("전송 실패: " + fbErr(err)); }
     finally { btn.innerHTML = '사진 추가하기'; btn.disabled = false; }
+}
+
+/* ---------------- 📦 이름 붙은 사진 한꺼번에 올리기 (파일 이름 → 명부 학생 자동 분류) ---------------- */
+let bulkFiles = []; // { file, name, data, labels: ['6번 김철수', ...] }
+function normName(s) { return String(s || '').replace(/[^0-9A-Za-z가-힣]/g, '').toLowerCase(); }
+// 파일 이름에서 명부 학생 찾기: 이름 전체 → 이름(성 빼고) → 번호
+function matchFileToRoster(fname) {
+    const base = String(fname).replace(/\.[^.]+$/, '');
+    const n = normName(base);
+    let hit = roster.filter(s => n.includes(normName(s.name)));
+    // 긴 이름 안에 짧은 이름이 들어 있는 경우(예: 김가 / 김가나) 짧은 쪽 빼기
+    hit = hit.filter(s => !hit.some(o => o !== s && normName(o.name).length > normName(s.name).length && normName(o.name).includes(normName(s.name))));
+    if (!hit.length) {
+        const given = roster.filter(s => normName(s.name).length >= 3 && normName(s.name).slice(1).length >= 2 && n.includes(normName(s.name).slice(1)));
+        if (given.length === 1) hit = given;
+    }
+    if (!hit.length) {
+        const g = rosterInfo.grade, c = rosterInfo.cls; let no = null, m;
+        if (g && c && (m = n.match(new RegExp('^' + g + c + '(\\d{2})')))) no = Number(m[1]);
+        else if ((m = base.match(/(\d{1,2})\s*번/))) no = Number(m[1]);
+        else if ((m = base.match(/^\s*(\d{1,2})(?!\d)/))) no = Number(m[1]);
+        const s = no != null && roster.find(r => r.no === no); if (s) hit = [s];
+    }
+    return hit.sort((a, b) => a.no - b.no).map(rosterLabel);
+}
+function bulkPin(label) {
+    const s = roster.find(r => rosterLabel(r) === label);
+    const g = String($('bulk-grade').value || '').trim(), c = String($('bulk-cls').value || '').trim();
+    return s && g && c ? g + c + String(s.no).padStart(2, '0') : '';
+}
+function openBulk() {
+    const item = getItem(); if (!item) return;
+    if (!roster.length) { alert('먼저 설정(⚙️) → 학생 명부를 넣어 주세요. 파일 이름을 명부와 맞춰 봅니다.'); return; }
+    bulkFiles = []; $('bulk-grade').value = rosterInfo.grade; $('bulk-cls').value = rosterInfo.cls;
+    renderBulk(); $('modal-bulk').classList.remove('hidden');
+}
+function closeBulk() { $('modal-bulk').classList.add('hidden'); bulkFiles = []; }
+function addBulkFiles(input) {
+    Array.from(input.files || []).forEach(file => {
+        const f = { file, name: file.name, data: '', labels: matchFileToRoster(file.name) };
+        bulkFiles.push(f);
+        resizeImage(file, dataUrl => { f.data = dataUrl; renderBulk(); });
+    });
+    input.value = ''; renderBulk();
+}
+async function bulkChange(i) {
+    const f = bulkFiles[i]; if (!f) return;
+    const r = await pickStudent('이 사진은 누구 작품인가요?', f.name + ' — 함께 만든 작품이면 모두 고르세요.', true, f.labels);
+    if (r) { f.labels = r.map(x => x.label); renderBulk(); }
+}
+function bulkRemove(i) { bulkFiles.splice(i, 1); renderBulk(); }
+function renderBulk() {
+    const item = getItem();
+    const done = new Set((item ? item.studentSubmissions || [] : []).map(s => personKey(s.name)));
+    const ex = bulkPin(roster[0] ? rosterLabel(roster[0]) : '');
+    $('bulk-pin-ex').innerText = ex ? `예: ${roster[0].no}번 → ${ex}` : '학년과 반을 넣으면 비밀번호가 자동으로 정해집니다. (비우면 비밀번호 없이 올림)';
+    $('bulk-list').innerHTML = bulkFiles.map((f, i) => `<div class="flex items-center gap-3 border rounded-xl p-2 ${f.labels.length ? 'bg-white' : 'bg-rose-50 border-rose-200'}">
+        <div class="w-14 h-14 rounded-lg bg-slate-100 overflow-hidden shrink-0">${f.data ? `<img src="${f.data}" class="w-full h-full object-cover">` : '<i class="fa-solid fa-spinner fa-spin text-slate-400 m-5"></i>'}</div>
+        <div class="min-w-0 flex-grow"><div class="text-xs text-slate-400 truncate">${escapeHtml(f.name)}</div>
+            <div class="text-sm font-bold ${f.labels.length ? 'text-slate-800' : 'text-rose-600'}">${f.labels.length ? f.labels.map(l => escapeHtml(l) + (done.has(personKey(l)) ? ' <span class="text-[11px] font-normal text-amber-600">(이미 올린 작품 있음 · 새 작품으로 더함)</span>' : '')).join(', ') : '명부에서 못 찾았어요 — 학생을 골라 주세요'}</div></div>
+        <button type="button" onclick="bulkChange(${i})" class="pick-open shrink-0 text-xs font-bold px-3 py-1.5 rounded-lg">${f.labels.length ? '바꾸기' : '고르기'}</button>
+        <button type="button" onclick="bulkRemove(${i})" title="빼기" class="comp-del shrink-0 w-7 h-7 rounded-full"><i class="fa-solid fa-xmark"></i></button>
+    </div>`).join('');
+    const ok = bulkFiles.filter(f => f.labels.length), miss = bulkFiles.length - ok.length;
+    const people = new Set(ok.flatMap(f => f.labels));
+    $('bulk-summary').innerText = bulkFiles.length ? `사진 ${bulkFiles.length}장 → 학생 ${people.size}명` + (miss ? ` · 못 찾은 사진 ${miss}장은 빼고 올립니다` : '') : '';
+    $('bulk-go').disabled = !ok.length || bulkFiles.some(f => !f.data);
+}
+async function uploadBulk() {
+    const item = getItem(); if (!item) return;
+    const ok = bulkFiles.filter(f => f.labels.length && f.data); if (!ok.length) return;
+    const btn = $('bulk-go'); btn.disabled = true;
+    const g = String($('bulk-grade').value || '').trim(), c = String($('bulk-cls').value || '').trim();
+    try {
+        // 학년·반은 다음에도 쓰도록 명부에 저장
+        if (g !== rosterInfo.grade || c !== rosterInfo.cls) { await FB.fs.setDoc(FB.fs.doc(FB.db, 'pf_roster', 'main'), { grade: g, cls: c }, { merge: true }); setRosterInfo({ grade: g, cls: c }); }
+        // 같은 학생(들) 사진끼리 한 작품으로 묶기
+        const groups = new Map();
+        ok.forEach(f => { const k = f.labels.join('|'); if (!groups.has(k)) groups.set(k, { labels: f.labels, files: [] }); groups.get(k).files.push(f); });
+        const F = FB.fs; let made = 0, n = 0; const total = ok.length;
+        for (const grp of groups.values()) {
+            const refs = await uploadPhotos(item.id, grp.files.slice(0, 20).map(f => f.data), () => { n++; btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i>사진 보내는 중 (${Math.min(n, total)}/${total})`; });
+            const b = F.writeBatch(FB.db); const now = Date.now();
+            for (let i = 0; i < grp.labels.length; i++) {
+                const label = grp.labels[i], pin = bulkPin(label);
+                const sref = F.doc(F.collection(FB.db, 'pf_classes', item.id, 'subs'));
+                const sub = { name: label.slice(0, 40), comment: '', photos: refs, ts: nowText(), createdAt: now + i, compliments: [] };
+                if (pin) { b.set(sref, { ...sub, hasPin: true }); b.set(pinRef(item.id, sref.id), { p: await pinHash(pin) }); }
+                else b.set(sref, sub);
+                made++;
+            }
+            await b.commit();
+        }
+        closeBulk(); showToast(`학생 작품 ${made}개를 올렸습니다.`);
+    } catch (e) { alert('올리기 실패: ' + fbErr(e) + '\n올라간 작품은 그대로 두고, 남은 사진만 다시 올려 주세요.'); }
+    finally { btn.innerHTML = '올리기'; renderBulk(); }
 }
 
 // PC에서 바로 '학생 대신 올리기' 화면 열기
