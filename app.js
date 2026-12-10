@@ -932,7 +932,18 @@ function refreshOpenLightbox() {
 function renderComplimentList(student) {
     const comps = student.compliments || [];
     $('compliment-list').innerHTML = comps.length === 0 ? `<p class="text-xs text-slate-400 text-center py-2 bg-white rounded">아직 칭찬글이 없습니다.</p>`
-        : comps.map(c => `<div class="bg-rose-50 px-3 py-2 rounded-lg text-sm shadow-sm border border-rose-100"><span class="font-bold text-rose-600 mr-2">${escapeHtml(c.writer)}</span><span class="text-slate-700">${escapeHtml(c.text)}</span></div>`).join('');
+        : comps.map((c, i) => `<div class="bg-rose-50 px-3 py-2 rounded-lg text-sm shadow-sm border border-rose-100 flex items-start gap-2"><div class="flex-grow min-w-0"><span class="font-bold text-rose-600 mr-2">${escapeHtml(c.writer)}</span><span class="text-slate-700">${escapeHtml(c.text)}</span></div>${isTeacherDevice() ? `<button type="button" onclick="deleteCompliment(${i})" title="이 칭찬 지우기" class="comp-del shrink-0 w-6 h-6 rounded-full text-xs"><i class="fa-solid fa-xmark"></i></button>` : ''}</div>`).join('');
+}
+// 선생님만: 칭찬 한 줄 지우기
+async function deleteCompliment(i) {
+    const item = getItem(); const st = findSub(item, lightboxSubId); if (!item || !st) return;
+    const c = (st.compliments || [])[i]; if (!c) return;
+    if (!confirm(`이 칭찬을 지울까요?\n\n${c.writer}: ${c.text}`)) return;
+    const rest = st.compliments.filter((x, k) => k !== i);
+    try {
+        await FB.fs.updateDoc(FB.fs.doc(FB.db, 'pf_classes', item.id, 'subs', st.id), { compliments: FB.fs.arrayRemove(c) }); // 그 사이 새로 달린 칭찬은 그대로 둠
+        st.compliments = rest; renderComplimentList(st); showToast('칭찬을 지웠습니다.');
+    } catch (e) { alert('지우기 실패: ' + fbErr(e)); }
 }
 
 async function saveEvaluation() {
