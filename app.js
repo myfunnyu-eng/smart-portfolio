@@ -1023,7 +1023,8 @@ async function handleTeacherAppendSubmit(e) {
 }
 
 /* ---------------- 📦 이름 붙은 사진 한꺼번에 올리기 (파일 이름 → 명부 학생 자동 분류) ---------------- */
-let bulkFiles = []; // { file, name, data, labels: ['6번 김철수', ...] }
+let bulkFiles = []; // { file, name, data, labels: ['6번 김철수', ...], ai: ''|'wait'|'reading'|'done'|'fail', manual }
+let bulkMode = localStorage.getItem('pf_bulk_mode') === 'ai' ? 'ai' : 'file', bulkAIRunning = false;
 function normName(s) { return String(s || '').replace(/[^0-9A-Za-z가-힣]/g, '').toLowerCase(); }
 // 파일 이름에서 명부 학생 찾기: 이름 전체 → 이름(성 빼고) → 번호
 function matchFileToRoster(fname) {
@@ -1054,39 +1055,88 @@ function openBulk() {
     const item = getItem(); if (!item) return;
     if (!roster.length) { alert('먼저 설정(⚙️) → 학생 명부를 넣어 주세요. 파일 이름을 명부와 맞춰 봅니다.'); return; }
     bulkFiles = []; $('bulk-grade').value = rosterInfo.grade; $('bulk-cls').value = rosterInfo.cls;
+    if (bulkMode === 'ai' && !appSettings.geminiApiKey) bulkMode = 'file';
     renderBulk(); $('modal-bulk').classList.remove('hidden');
 }
 function closeBulk() { $('modal-bulk').classList.add('hidden'); bulkFiles = []; }
 function addBulkFiles(input) {
     Array.from(input.files || []).forEach(file => {
-        const f = { file, name: file.name, data: '', labels: matchFileToRoster(file.name) };
+        const f = { file, name: file.name, data: '', labels: bulkMode === 'ai' ? [] : matchFileToRoster(file.name), ai: bulkMode === 'ai' ? 'wait' : '' };
         bulkFiles.push(f);
-        resizeImage(file, dataUrl => { f.data = dataUrl; renderBulk(); });
+        resizeImage(file, dataUrl => { f.data = dataUrl; renderBulk(); if (f.ai === 'wait') runBulkAI(); });
     });
     input.value = ''; renderBulk();
 }
 async function bulkChange(i) {
     const f = bulkFiles[i]; if (!f) return;
     const r = await pickStudent('이 사진은 누구 작품인가요?', f.name + ' — 함께 만든 작품이면 모두 고르세요.', true, f.labels);
-    if (r) { f.labels = r.map(x => x.label); renderBulk(); }
+    if (r) { f.labels = r.map(x => x.label); f.manual = true; if (f.ai === 'wait' || f.ai === 'reading') f.ai = 'done'; renderBulk(); }
+}
+// 찾는 방법 고르기: 파일 이름 / 사진 속 이름(AI)
+function setBulkMode(m) {
+    if (m === 'ai' && !appSettings.geminiApiKey) { alert('사진 속 이름을 읽으려면 설정(⚙️)에 Gemini API 키가 있어야 합니다.'); return; }
+    bulkMode = m; localStorage.setItem('pf_bulk_mode', m);
+    bulkFiles.forEach(f => {
+        if (f.manual) return; // 선생님이 직접 고른 것은 그대로
+        if (m === 'file') { f.labels = matchFileToRoster(f.name); f.ai = ''; }
+        else { f.labels = []; f.ai = 'wait'; }
+    });
+    renderBulk(); if (m === 'ai') runBulkAI();
+}
+// 사진 한 장을 Gemini에게 보여 주고 명부 번호를 받음
+async function readNameInPhoto(dataUrl) {
+    const m = String(dataUrl).match(/^data:([^;]+);base64,(.*)$/); if (!m) return [];
+    const list = roster.map(s => s.no + ' ' + s.name).join(', ');
+    const text = '이 사진은 초등학생의 작품(그림·글·활동지)이야. 사진 속에 손글씨나 글자로 적힌 학생 이름(또는 번호)을 찾아서, 아래 우리 반 명부에서 그 학생의 번호를 골라 줘. '
+        + '성을 빼고 이름만 쓴 경우, 글씨가 조금 틀린 경우도 가장 알맞은 학생을 골라. 여러 명의 이름이 있으면 모두 골라. 이름이 안 보이거나 명부에 없으면 빈 배열로 답해. '
+        + '설명 없이 JSON 한 줄로만 답해. 예: {"nos":[6]} 또는 {"nos":[]}\n\n[명부] ' + list;
+    const json = await callGemini([{ text }, { inline_data: { mime_type: m[1], data: m[2] } }]);
+    const c = json.candidates && json.candidates[0];
+    const out = c && c.content && c.content.parts ? c.content.parts.map(p => p.text || '').join('') : '';
+    const j = out.match(/\{[\s\S]*\}/); let nos = [];
+    try { nos = (JSON.parse(j ? j[0] : '{}').nos || []).map(Number); } catch (e) { nos = (out.match(/\d+/g) || []).map(Number); }
+    return [...new Set(nos)].map(no => roster.find(s => s.no === no)).filter(Boolean).sort((a, b) => a.no - b.no).map(rosterLabel);
+}
+async function runBulkAI() {
+    if (bulkAIRunning) return; bulkAIRunning = true;
+    try {
+        for (;;) {
+            if ($('modal-bulk').classList.contains('hidden') || bulkMode !== 'ai') break;
+            const f = bulkFiles.find(x => x.ai === 'wait' && x.data); if (!f) break;
+            f.ai = 'reading'; renderBulk();
+            aiWaitNotice = (sec, why) => { f.wait = `${why} — ${sec}초 뒤 이어서`; renderBulk(); };
+            try {
+                const labels = await readNameInPhoto(f.data);
+                if (f.ai !== 'reading' || f.manual) continue; // 그 사이 선생님이 직접 골랐거나 방법을 바꿈
+                f.labels = labels.length ? labels : matchFileToRoster(f.name); // 사진에서 못 읽으면 파일 이름으로 한 번 더
+                f.ai = labels.length ? 'done' : 'fail';
+            } catch (e) {
+                f.ai = 'fail'; f.labels = matchFileToRoster(f.name);
+                if (e.dayFull || /API key|키/i.test(e.message)) { alert('사진 속 이름 읽기를 멈췄습니다.\n' + e.message + '\n못 읽은 사진은 파일 이름으로 찾거나 직접 골라 주세요.'); bulkFiles.forEach(x => { if (x.ai === 'wait') { x.ai = 'fail'; x.labels = matchFileToRoster(x.name); } }); break; }
+            } finally { f.wait = ''; aiWaitNotice = null; renderBulk(); }
+        }
+    } finally { bulkAIRunning = false; renderBulk(); }
 }
 function bulkRemove(i) { bulkFiles.splice(i, 1); renderBulk(); }
 function renderBulk() {
     const item = getItem();
     const done = new Set((item ? item.studentSubmissions || [] : []).map(s => personKey(s.name)));
+    $('bulk-mode-file').classList.toggle('on', bulkMode === 'file'); $('bulk-mode-ai').classList.toggle('on', bulkMode === 'ai');
     const ex = bulkPin(roster[0] ? rosterLabel(roster[0]) : '');
     $('bulk-pin-ex').innerText = ex ? `예: ${roster[0].no}번 → ${ex}` : '학년과 반을 넣으면 비밀번호가 자동으로 정해집니다. (비우면 비밀번호 없이 올림)';
     $('bulk-list').innerHTML = bulkFiles.map((f, i) => `<div class="flex items-center gap-3 border rounded-xl p-2 ${f.labels.length ? 'bg-white' : 'bg-rose-50 border-rose-200'}">
         <div class="w-14 h-14 rounded-lg bg-slate-100 overflow-hidden shrink-0">${f.data ? `<img src="${f.data}" class="w-full h-full object-cover">` : '<i class="fa-solid fa-spinner fa-spin text-slate-400 m-5"></i>'}</div>
-        <div class="min-w-0 flex-grow"><div class="text-xs text-slate-400 truncate">${escapeHtml(f.name)}</div>
-            <div class="text-sm font-bold ${f.labels.length ? 'text-slate-800' : 'text-rose-600'}">${f.labels.length ? f.labels.map(l => escapeHtml(l) + (done.has(personKey(l)) ? ' <span class="text-[11px] font-normal text-amber-600">(이미 올린 작품 있음 · 새 작품으로 더함)</span>' : '')).join(', ') : '명부에서 못 찾았어요 — 학생을 골라 주세요'}</div></div>
+        <div class="min-w-0 flex-grow"><div class="text-xs text-slate-400 truncate">${escapeHtml(f.name)}${f.ai === 'done' && !f.manual ? ' · <span class="text-purple-600">사진에서 읽음</span>' : f.ai === 'fail' && !f.manual ? ' · <span class="text-amber-600">사진에서 못 읽음' + (f.labels.length ? ', 파일 이름으로 찾음' : '') + '</span>' : ''}</div>
+            ${f.ai === 'wait' || f.ai === 'reading' ? `<div class="text-sm font-bold text-purple-700"><i class="fa-solid fa-spinner fa-spin mr-1"></i>${f.ai === 'reading' ? (f.wait || 'AI가 사진 속 이름을 읽는 중…') : '읽을 차례를 기다리는 중'}</div>` : `<div class="text-sm font-bold ${f.labels.length ? 'text-slate-800' : 'text-rose-600'}">${f.labels.length ? f.labels.map(l => escapeHtml(l) + (done.has(personKey(l)) ? ' <span class="text-[11px] font-normal text-amber-600">(이미 올린 작품 있음 · 새 작품으로 더함)</span>' : '')).join(', ') : '명부에서 못 찾았어요 — 학생을 골라 주세요'}</div>`}</div>
         <button type="button" onclick="bulkChange(${i})" class="pick-open shrink-0 text-xs font-bold px-3 py-1.5 rounded-lg">${f.labels.length ? '바꾸기' : '고르기'}</button>
         <button type="button" onclick="bulkRemove(${i})" title="빼기" class="comp-del shrink-0 w-7 h-7 rounded-full"><i class="fa-solid fa-xmark"></i></button>
     </div>`).join('');
     const ok = bulkFiles.filter(f => f.labels.length), miss = bulkFiles.length - ok.length;
     const people = new Set(ok.flatMap(f => f.labels));
     $('bulk-summary').innerText = bulkFiles.length ? `사진 ${bulkFiles.length}장 → 학생 ${people.size}명` + (miss ? ` · 못 찾은 사진 ${miss}장은 빼고 올립니다` : '') : '';
-    $('bulk-go').disabled = !ok.length || bulkFiles.some(f => !f.data);
+    const reading = bulkFiles.filter(f => f.ai === 'wait' || f.ai === 'reading').length;
+    if (reading) $('bulk-summary').innerText = `AI가 사진 속 이름을 읽는 중… 남은 사진 ${reading}장`;
+    $('bulk-go').disabled = !ok.length || reading > 0 || bulkFiles.some(f => !f.data);
 }
 async function uploadBulk() {
     const item = getItem(); if (!item) return;

@@ -30,6 +30,8 @@
         #pick-grid button.pick-on .pick-check { display:inline; }
         .comp-del { background:transparent !important; color:#94a3b8 !important; border:0 !important; box-shadow:none !important; }
         .comp-del:hover { background:#fecdd3 !important; color:#e11d48 !important; }
+        .bulk-mode { background-color:#fff !important; border-color:#e2e8f0 !important; color:#334155 !important; box-shadow:none !important; }
+        .bulk-mode.on { background-color:#eef2ff !important; border-color:#4f46e5 !important; color:#312e81 !important; }
         .pick-open { background-color:#eef2ff !important; color:#312e81 !important; border:1px solid #a5b4fc !important; box-shadow:none !important; }
         .zoomable-image { transition: transform 0.1s linear; transform-origin: center center; cursor: grab; user-select: none; }
         .zoomable-image:active { cursor: grabbing; }
@@ -899,6 +901,16 @@
         </div>
         <div class="p-4 overflow-y-auto space-y-4">
             <p class="text-sm text-slate-600">사진 파일 이름에 학생 이름(또는 번호)이 들어 있으면 명부의 학생을 알아서 찾아, <b>학생이 직접 올린 것처럼</b> 학생마다 작품으로 올립니다. 이름이 두 명 이상이면 함께 만든 작품으로 각자에게 들어갑니다. <span class="text-slate-400">(예: 김철수.jpg, 06 김철수.jpg, 김철수_이영희.jpg)</span></p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button type="button" id="bulk-mode-file" onclick="setBulkMode('file')" class="bulk-mode text-left border-2 rounded-xl p-3">
+                    <b class="text-sm"><i class="fa-solid fa-file-signature mr-1"></i>파일 이름으로 찾기</b>
+                    <span class="block text-xs text-slate-500 mt-0.5">파일 이름에 적힌 이름·번호로 찾아요. 빠르고 API 키가 필요 없어요.</span>
+                </button>
+                <button type="button" id="bulk-mode-ai" onclick="setBulkMode('ai')" class="bulk-mode text-left border-2 rounded-xl p-3">
+                    <b class="text-sm"><i class="fa-solid fa-wand-magic-sparkles mr-1"></i>사진 속 이름 읽기 (AI)</b>
+                    <span class="block text-xs text-slate-500 mt-0.5">작품에 쓴 이름을 Gemini가 읽어요. 설정의 Gemini 키를 쓰고, 한 장씩 읽어서 조금 걸려요.</span>
+                </button>
+            </div>
             <div class="flex flex-wrap items-center gap-2 bg-amber-50 border border-amber-200 rounded-xl p-3 text-sm">
                 <span class="font-bold text-amber-800"><i class="fa-solid fa-key mr-1"></i>학생 비밀번호 = 학년·반·번호</span>
                 <input id="bulk-grade" type="number" min="1" max="6" class="w-16 border rounded-lg px-2 py-1" oninput="renderBulk()"><span>학년</span>
