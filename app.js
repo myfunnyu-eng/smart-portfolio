@@ -1199,6 +1199,43 @@ function openQRModal(type) {
     $('qr-modal-url').innerText = targetUrl;
     $('modal-qr-display').classList.remove('hidden');
 }
+/* ---------------- 🔳 QR 모아보기: 1년 동안 만든 수업의 학생 QR을 한 화면에 ---------------- */
+function studentQRUrl(id) { return BASE_APP_URL + "?view=student_submit&classId=" + encodeURIComponent(id); }
+function qrImg(url, size) { return "https://api.qrserver.com/v1/create-qr-code/?size=" + size + "x" + size + "&margin=6&data=" + encodeURIComponent(url); }
+function openQRBook() {
+    const years = Array.from(new Set(state.portfolios.map(p => extractYear(p.date)).filter(Boolean))).sort().reverse();
+    const sel = $('qrbook-year'), cur = sel.value || (years.includes(String(new Date().getFullYear())) ? String(new Date().getFullYear()) : 'all');
+    sel.innerHTML = '<option value="all">전체 연도</option>' + years.map(y => `<option value="${y}">${y}년</option>`).join('');
+    sel.value = years.includes(cur) ? cur : 'all';
+    renderQRBook(); $('modal-qrbook').classList.remove('hidden');
+}
+function closeQRBook() { $('modal-qrbook').classList.add('hidden'); }
+function renderQRBook() {
+    const y = $('qrbook-year').value || 'all', q = String($('qrbook-search').value || '').replace(/\s+/g, '').toLowerCase(), old = $('qrbook-order').value === 'old';
+    const list = state.portfolios.filter(p => (y === 'all' || extractYear(p.date) === y) && (!q || String(p.title || '').replace(/\s+/g, '').toLowerCase().includes(q)))
+        .sort((a, b) => (old ? 1 : -1) * (String(a.date || '').localeCompare(String(b.date || '')) || ((a.createdAt || 0) - (b.createdAt || 0))));
+    $('qrbook-count').innerText = `(${list.length}개 수업)`;
+    if (!list.length) { $('qrbook-list').innerHTML = '<p class="text-center text-slate-400 py-16">아직 만든 수업이 없어요.</p>'; return; }
+    // 달마다 묶어서 보여 줌
+    let html = '', month = null;
+    list.forEach(p => {
+        const m = String(p.date || '').slice(0, 7);
+        if (m !== month) {
+            if (month !== null) html += '</div>';
+            const [yy, mm] = m.split('-');
+            html += `<h4 class="font-bold text-slate-700 mt-2 mb-3">${mm ? `${yy}년 ${Number(mm)}월` : '날짜 없음'}</h4><div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 mb-6">`;
+            month = m;
+        }
+        const url = studentQRUrl(p.id), n = countStudents(p);
+        html += `<div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-3 flex flex-col">
+            <button type="button" onclick="openFullQR('${qrImg(url, 600)}')" title="크게 띄우기" class="block w-full aspect-square bg-white rounded-xl border border-slate-100 overflow-hidden hover:ring-4 hover:ring-indigo-200"><img src="${qrImg(url, 220)}" alt="QR" loading="lazy" class="w-full h-full object-contain"></button>
+            <div class="mt-2 flex flex-wrap items-center gap-1 text-[11px]"><span class="bg-indigo-50 text-indigo-700 font-bold px-2 py-0.5 rounded-full">${escapeHtml(formatDisplayDate(p.date))}</span>${p.subject ? `<span class="bg-blue-50 text-blue-700 font-bold px-2 py-0.5 rounded-full">${escapeHtml(p.subject)}</span>` : ''}</div>
+            <div class="font-bold text-sm text-slate-800 mt-1 break-keep leading-snug flex-grow">${escapeHtml(p.title || '(제목 없음)')}</div>
+            <div class="flex items-center justify-between mt-2 text-xs"><span class="text-slate-400">${n}명 제출</span><button type="button" onclick="closeQRBook(); state.selectedClassId='${p.id}'; state.isGalleryMode=false; routeTo('portfolio-detail')" class="text-indigo-600 font-bold hover:underline">수업 열기 <i class="fa-solid fa-arrow-right"></i></button></div>
+        </div>`;
+    });
+    $('qrbook-list').innerHTML = html + '</div>';
+}
 function closeQRModal() { $('modal-qr-display').classList.add('hidden'); }
 function openFullQR(src) { $('full-qr-img').src = src; $('modal-qr-fullscreen').classList.remove('hidden'); }
 function closeFullQR() { $('modal-qr-fullscreen').classList.add('hidden'); }
