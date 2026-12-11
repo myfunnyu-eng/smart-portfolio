@@ -32,6 +32,9 @@
         .comp-del:hover { background:#fecdd3 !important; color:#e11d48 !important; }
         .bulk-mode { background-color:#fff !important; border-color:#e2e8f0 !important; color:#334155 !important; box-shadow:none !important; }
         .bulk-mode.on { background-color:#eef2ff !important; border-color:#4f46e5 !important; color:#312e81 !important; }
+        #modal-qr-fullscreen .full-qr-title { color:#fff !important; text-shadow:0 2px 12px rgba(0,0,0,.4); }
+        #modal-qr-fullscreen .full-qr-sub { color:#a7f3d0 !important; }
+        #modal-qr-fullscreen .full-qr-hint { color:#cbd5e1 !important; }
         .pick-open { background-color:#eef2ff !important; color:#312e81 !important; border:1px solid #a5b4fc !important; box-shadow:none !important; }
         .zoomable-image { transition: transform 0.1s linear; transform-origin: center center; cursor: grab; user-select: none; }
         .zoomable-image:active { cursor: grabbing; }
@@ -768,7 +771,7 @@
             <h3 id="qr-modal-title" class="text-2xl font-bold text-slate-800 mb-2"></h3>
             <p id="qr-modal-desc" class="text-sm text-slate-500 mb-6"></p>
             <div class="bg-slate-50 p-4 rounded-2xl border-2 border-dashed border-slate-200 inline-block my-2 shadow-inner">
-                <img id="qr-modal-img" src="" onclick="openFullQR(this.src)" class="w-60 h-60 mx-auto bg-white p-3 rounded-xl shadow cursor-pointer hover:scale-105 transition-transform" title="클릭하면 전체화면으로 확대됩니다">
+                <img id="qr-modal-img" src="" onclick="openFullQR(this.src, qrModalTitle)" class="w-60 h-60 mx-auto bg-white p-3 rounded-xl shadow cursor-pointer hover:scale-105 transition-transform" title="클릭하면 전체화면으로 확대됩니다">
             </div>
             <p class="text-xs text-indigo-600 font-semibold mt-2 mb-4"><i class="fa-solid fa-hand-pointer mr-1"></i>QR 코드를 클릭하면 프로젝터용 전체화면으로 커집니다!</p>
             <div class="bg-slate-100 p-3 rounded-xl mb-6 text-left flex items-center justify-between">
@@ -776,7 +779,7 @@
                 <button onclick="copyQRUrl()" class="bg-white text-slate-700 hover:bg-slate-200 px-3 py-1.5 rounded-lg text-xs font-bold shadow-sm shrink-0 border"><i class="fa-solid fa-copy mr-1"></i>복사</button>
             </div>
             <div class="flex space-x-3">
-                <button onclick="openFullQR(document.getElementById('qr-modal-img').src)" class="w-1/2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-xl shadow transition-colors text-sm"><i class="fa-solid fa-expand mr-1"></i>전체화면 확대</button>
+                <button onclick="openFullQR(document.getElementById('qr-modal-img').src, qrModalTitle)" class="w-1/2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-xl shadow transition-colors text-sm"><i class="fa-solid fa-expand mr-1"></i>전체화면 확대</button>
                 <button onclick="closeQRModal()" class="w-1/2 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold py-3 rounded-xl transition-colors text-sm"><i class="fa-solid fa-arrow-left mr-1"></i>이전 화면으로</button>
             </div>
         </div>
@@ -785,9 +788,13 @@
     <!-- QR 전체화면 모달 -->
     <div id="modal-qr-fullscreen" class="fixed inset-0 bg-slate-900/95 backdrop-blur-md z-[60] flex flex-col items-center justify-center hidden p-4" onclick="closeFullQR()">
         <button onclick="closeFullQR()" class="absolute top-6 right-6 bg-white/10 hover:bg-white/20 text-white text-3xl w-14 h-14 rounded-full flex items-center justify-center transition-all"><i class="fa-solid fa-xmark"></i></button>
-        <p class="text-lg sm:text-xl font-bold text-white mb-6 bg-white/20 px-6 py-2.5 rounded-full shadow-lg backdrop-blur-sm animate-bounce"><i class="fa-solid fa-hand-pointer mr-2"></i>화면이나 아래 버튼을 터치하면 이전 화면으로 돌아갑니다</p>
-        <div class="bg-white p-6 rounded-3xl shadow-2xl max-w-[85vw] max-h-[75vh] flex items-center justify-center"><img id="full-qr-img" src="" class="w-[70vw] h-[70vw] max-w-[500px] max-h-[500px] object-contain"></div>
-        <button onclick="closeFullQR()" class="mt-8 bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-8 py-3.5 rounded-full shadow-2xl text-base sm:text-lg transition-all flex items-center space-x-2"><i class="fa-solid fa-arrow-left"></i><span>이전 화면으로 돌아가기</span></button>
+        <div id="full-qr-head" class="text-center mb-4 max-w-[92vw]">
+            <div id="full-qr-sub" class="full-qr-sub text-base sm:text-xl font-bold mb-1"></div>
+            <h2 id="full-qr-title" class="full-qr-title text-3xl sm:text-5xl font-bold break-keep leading-tight"></h2>
+        </div>
+        <div class="bg-white p-5 rounded-3xl shadow-2xl flex items-center justify-center"><img id="full-qr-img" src="" class="w-[min(70vw,48vh)] h-[min(70vw,48vh)] max-w-[500px] max-h-[500px] object-contain"></div>
+        <p class="full-qr-hint text-sm mt-3"><i class="fa-solid fa-hand-pointer mr-1"></i>화면이나 아래 버튼을 누르면 이전 화면으로 돌아갑니다</p>
+        <button onclick="closeFullQR()" class="mt-4 bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-8 py-3 rounded-full shadow-2xl text-base sm:text-lg transition-all flex items-center space-x-2"><i class="fa-solid fa-arrow-left"></i><span>이전 화면으로 돌아가기</span></button>
     </div>
 
     <!-- 수업 등록 방식 모달 -->

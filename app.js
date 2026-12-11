@@ -1196,6 +1196,7 @@ function openQRModal(type) {
     routeTo('portfolio-detail');
     const targetUrl = BASE_APP_URL + "?view=" + viewName + "&classId=" + encodeURIComponent(item.id);
     $('qr-modal-img').src = "https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=" + encodeURIComponent(targetUrl);
+    qrModalTitle = { sub: type === 'teacher' ? '📷 선생님 사진 추가' : [formatDisplayDate(item.date), item.subject].filter(Boolean).join(' · ') + ' — QR을 찍어 작품을 올리고 감상해요', title: item.title || '' };
     $('qr-modal-url').innerText = targetUrl;
     $('modal-qr-display').classList.remove('hidden');
 }
@@ -1228,7 +1229,7 @@ function renderQRBook() {
         }
         const url = studentQRUrl(p.id), n = countStudents(p);
         html += `<div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-3 flex flex-col">
-            <button type="button" onclick="openFullQR('${qrImg(url, 600)}')" title="크게 띄우기" class="block w-full aspect-square bg-white rounded-xl border border-slate-100 overflow-hidden hover:ring-4 hover:ring-indigo-200"><img src="${qrImg(url, 220)}" alt="QR" loading="lazy" class="w-full h-full object-contain"></button>
+            <button type="button" onclick="openQRBookFull('${p.id}')" title="크게 띄우기" class="block w-full aspect-square bg-white rounded-xl border border-slate-100 overflow-hidden hover:ring-4 hover:ring-indigo-200"><img src="${qrImg(url, 220)}" alt="QR" loading="lazy" class="w-full h-full object-contain"></button>
             <div class="mt-2 flex flex-wrap items-center gap-1 text-[11px]"><span class="bg-indigo-50 text-indigo-700 font-bold px-2 py-0.5 rounded-full">${escapeHtml(formatDisplayDate(p.date))}</span>${p.subject ? `<span class="bg-blue-50 text-blue-700 font-bold px-2 py-0.5 rounded-full">${escapeHtml(p.subject)}</span>` : ''}</div>
             <div class="font-bold text-sm text-slate-800 mt-1 break-keep leading-snug flex-grow">${escapeHtml(p.title || '(제목 없음)')}</div>
             <div class="flex items-center justify-between mt-2 text-xs"><span class="text-slate-400">${n}명 제출</span><button type="button" onclick="closeQRBook(); state.selectedClassId='${p.id}'; state.isGalleryMode=false; routeTo('portfolio-detail')" class="text-indigo-600 font-bold hover:underline">수업 열기 <i class="fa-solid fa-arrow-right"></i></button></div>
@@ -1237,7 +1238,18 @@ function renderQRBook() {
     $('qrbook-list').innerHTML = html + '</div>';
 }
 function closeQRModal() { $('modal-qr-display').classList.add('hidden'); }
-function openFullQR(src) { $('full-qr-img').src = src; $('modal-qr-fullscreen').classList.remove('hidden'); }
+// 크게 띄운 QR 위에 수업 제목 표시 (title: { sub, title })
+let qrModalTitle = null;
+function openFullQR(src, t) {
+    $('full-qr-img').src = src;
+    $('full-qr-sub').innerText = (t && t.sub) || ''; $('full-qr-title').innerText = (t && t.title) || '';
+    $('full-qr-head').classList.toggle('hidden', !(t && (t.title || t.sub)));
+    $('modal-qr-fullscreen').classList.remove('hidden');
+}
+function openQRBookFull(id) {
+    const p = state.portfolios.find(x => x.id === id); if (!p) return;
+    openFullQR(qrImg(studentQRUrl(id), 600), { sub: [formatDisplayDate(p.date), p.subject].filter(Boolean).join(' · ') + ' — QR을 찍어 작품을 올리고 감상해요', title: p.title || '' });
+}
 function closeFullQR() { $('modal-qr-fullscreen').classList.add('hidden'); }
 function copyQRUrl() { copyText($('qr-modal-url').innerText, () => alert("링크 주소가 복사되었습니다!")); }
 function copyText(text, done) {
