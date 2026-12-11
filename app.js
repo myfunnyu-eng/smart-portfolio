@@ -868,6 +868,7 @@ function openSubEditModal() {
     $('sub-edit-title').innerText = isStudent ? '내 작품 수정하기' : '이름·소감 수정 (선생님)';
     $('sub-edit-name').value = String(st.name || '');
     $('sub-edit-comment').value = String(st.comment || '');
+    editPhotos = (st.photos || []).map(ref => ({ ref })); renderEditPhotos();
     $('sub-edit-pin').value = '';
     $('sub-edit-pin-row').classList.toggle('hidden', !isStudent);
     $('sub-edit-pick').classList.toggle('hidden', isStudent || !roster.length);
@@ -879,6 +880,19 @@ async function pickForSubEdit() {
     const r = await pickStudent('누구 작품인가요?', '함께 만든 학생을 모두 고르면 학생마다 한 작품씩 저장됩니다.', true, cur);
     if (r && r.length) $('sub-edit-name').value = r.map(x => x.label).join(', ');
 }
+// 작품 수정 창의 사진: { ref } = 이미 올린 사진, { data } = 새로 고른 사진
+let editPhotos = [];
+function renderEditPhotos() {
+    const box = $('sub-edit-photos');
+    box.innerHTML = editPhotos.map((p, i) => `<div class="relative aspect-square rounded-lg overflow-hidden bg-slate-100 border">${p.ref ? imgHtml(p.ref, 'w-full h-full object-cover') : `<img src="${p.data}" class="w-full h-full object-cover">`}${p.data ? '<span class="absolute bottom-0 left-0 right-0 text-[10px] text-center text-white bg-emerald-600/80">새 사진</span>' : ''}<button type="button" onclick="removeEditPhoto(${i})" title="이 사진 빼기" class="ep-del absolute top-1 right-1 w-6 h-6 rounded-full text-xs"><i class="fa-solid fa-xmark"></i></button></div>`).join('')
+        || '<p class="col-span-4 text-xs text-rose-500">사진이 하나도 없어요. 아래에서 사진을 더해 주세요.</p>';
+    hydrate(box);
+}
+function removeEditPhoto(i) { editPhotos.splice(i, 1); renderEditPhotos(); }
+function addEditPhotos(input) {
+    Array.from(input.files || []).forEach(file => resizeImage(file, d => { if (editPhotos.length < 20) { editPhotos.push({ data: d }); renderEditPhotos(); } else alert('사진은 20장까지 넣을 수 있어요.'); }));
+    input.value = '';
+}
 function closeSubEditModal() { $('modal-edit-sub').classList.add('hidden'); }
 async function saveSubEdit() {
     const item = getItem(); const st = findSub(item, lightboxSubId); if (!item || !st) return;
@@ -889,24 +903,35 @@ async function saveSubEdit() {
     if (!name) { alert('이름을 입력해 주세요.'); return; }
     if (names.some(n => n.length > 40) || comment.length > 3000) { alert('이름은 40자, 소감은 3000자까지 쓸 수 있어요.'); return; }
     if (isStudent && !/^[0-9]{4,6}$/.test(pin)) { alert('비밀번호 숫자를 입력해 주세요.'); return; }
+    if (!editPhotos.length) { alert('사진은 1장 이상 있어야 해요.'); return; }
+    if (editPhotos.some(p => !p.ref && !p.data)) { alert('사진을 아직 읽는 중이에요. 잠시 뒤 다시 눌러 주세요.'); return; }
     const btn = $('sub-edit-save'); btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i>저장 중...';
     const F = FB.fs; const sref = F.doc(FB.db, 'pf_classes', item.id, 'subs', st.id);
     try {
+        const oldRefs = st.photos || [];
+        const newData = editPhotos.filter(p => p.data);
+        const h = isStudent ? await pinHash(pin) : '';
+        // 새 사진이 있으면: 학생은 비밀번호부터 확인(틀리면 사진을 올리지 않음) → 사진 올리기
+        if (isStudent && newData.length) await F.updateDoc(pinRef(item.id, st.id), { p: h, t: h, at: F.serverTimestamp() });
+        let up = [];
+        if (newData.length) up = await uploadPhotos(item.id, newData.map(p => p.data), (i, n) => { btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i>사진 보내는 중 (${i}/${n})`; });
+        let k = 0; const photos = editPhotos.map(p => p.ref || up[k++]);
+        const removed = oldRefs.filter(r => !photos.includes(r));
         if (isStudent) {
             // 비밀번호가 맞을 때만 보안 규칙이 함께 저장을 허락합니다 (비밀번호 문서 + 작품을 한 번에 저장)
-            const h = await pinHash(pin);
             const b = F.writeBatch(FB.db);
             b.update(pinRef(item.id, st.id), { p: h, t: h, at: F.serverTimestamp() });
-            b.update(sref, { name, comment, editedAt: Date.now() });
+            b.update(sref, { name, comment, photos, editedAt: Date.now() });
             await b.commit();
         } else {
             // 여러 명: 첫 학생은 이 작품, 나머지 학생은 같은 사진으로 새 작품
             const b = F.writeBatch(FB.db); const now = Date.now();
-            b.update(sref, { name, comment, editedAt: now });
-            names.slice(1).forEach((nm, i) => b.set(F.doc(F.collection(FB.db, 'pf_classes', item.id, 'subs')), { name: nm, comment, photos: st.photos || [], ts: st.ts || nowText(), createdAt: (Number(st.createdAt) || now) + i + 1, compliments: [] }));
+            b.update(sref, { name, comment, photos, editedAt: now });
+            names.slice(1).forEach((nm, i) => b.set(F.doc(F.collection(FB.db, 'pf_classes', item.id, 'subs')), { name: nm, comment, photos, ts: st.ts || nowText(), createdAt: (Number(st.createdAt) || now) + i + 1, compliments: [] }));
             await b.commit();
+            if (removed.length) await deletePhotoDocs(removed, { subId: st.id }); // 다른 작품이 같이 쓰지 않는 사진만 지움
         }
-        st.name = name; st.comment = comment;
+        st.name = name; st.comment = comment; st.photos = photos;
         closeSubEditModal(); closeLightbox(); renderDetail(); showToast(names.length > 1 ? `${names.length}명의 작품으로 나눠 저장했습니다.` : '수정되었습니다.');
     } catch (e) {
         if (isStudent && /permission|not-found/i.test((e.code || '') + e.message)) alert('비밀번호가 맞지 않아요.');
