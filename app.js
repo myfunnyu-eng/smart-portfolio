@@ -1461,7 +1461,7 @@ function copyEvalTable() {
 
 /* ---------------- 학생별 모아보기 ---------------- */
 async function openStudentArchiveModal() {
-    const pick = await pickStudent('누구의 포트폴리오를 모아볼까요?', '학기 동안 올린 작품과 평어를 한 번에 모아 봅니다.');
+    const pick = await pickStudent('누구의 포트폴리오를 모아볼까요?', '학기 동안 올린 작품을 한 번에 모아 봅니다. 소감·평어·칭찬은 다음 화면에서 넣고 뺄 수 있어요.');
     if (!pick) return;
     const studentName = pick.name;
     const q = studentName.replace(/\s+/g, '').toLowerCase();
@@ -1473,8 +1473,19 @@ async function openStudentArchiveModal() {
         });
     });
     if (!archive.length) { alert(`'${studentName}' 학생이 제출한 작품이나 기록을 찾지 못했습니다.`); return; }
-    $('archive-modal-title').innerText = `[${studentName}] 학생 개인 포트폴리오 및 성장 기록`;
-    const head = `<div class="archive-head bg-white p-4 rounded-2xl border-2 border-indigo-100 shadow-sm text-center"><h2 class="text-xl font-bold text-slate-800">🎓 ${escapeHtml(studentName)} 학생 포트폴리오 모음집</h2><p class="text-sm text-slate-500">총 <b>${archive.length}개</b>의 수업 활동 기록과 선생님 평어입니다.</p></div>`;
+    archiveData = { studentName, archive };
+    ['arc-comment', 'arc-eval', 'arc-comps'].forEach(id => { $(id).checked = true; }); // 기본: 모두 포함
+    renderArchive();
+    $('modal-student-archive').classList.remove('hidden');
+}
+// 학생 개인 포트폴리오 그리기 (체크한 내용만)
+let archiveData = null;
+function renderArchive() {
+    if (!archiveData) return;
+    const { studentName, archive } = archiveData;
+    const incComment = $('arc-comment').checked, incEval = $('arc-eval').checked, incComps = $('arc-comps').checked;
+    $('archive-modal-title').innerText = `${studentName} 학생 개인 포트폴리오`;
+    const head = `<div class="archive-head bg-white p-4 rounded-2xl border-2 border-indigo-100 shadow-sm text-center"><h2 class="text-xl font-bold text-slate-800">${escapeHtml(studentName)} 학생 개인 포트폴리오</h2><p class="text-sm text-slate-500">총 <b>${archive.length}개</b>의 수업 활동 기록입니다.</p></div>`;
     const cards = archive.map((it, idx) => {
         // 사진: 1장은 크게, 2장은 나란히, 3장 이상은 4칸 (넘치는 사진은 +N장)
         const ph = it.photos.slice(0, 4), more = it.photos.length - ph.length;
@@ -1482,23 +1493,23 @@ async function openStudentArchiveModal() {
         const cls = n === 1 ? 'w-full h-72 object-contain bg-slate-50 rounded-xl border border-slate-200' : n === 2 ? 'w-full h-72 object-contain bg-slate-50 rounded-xl border border-slate-200' : 'w-full h-36 object-cover rounded-xl border border-slate-200';
         const photos = `<div class="ac-photos n${n} grid ${n === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2">${ph.map(r => imgHtml(r, cls)).join('')}</div>${more > 0 ? `<p class="text-[11px] text-slate-400 mt-1">+ 사진 ${more}장 더</p>` : ''}`;
         const cs = (it.compliments || []).filter(c => c && c.text);
-        const comps = cs.length ? `<div class="bg-rose-50 p-2.5 rounded-xl border border-rose-100"><h5 class="text-xs font-bold text-rose-600 mb-1"><i class="fa-solid fa-heart mr-1"></i>친구들의 칭찬</h5><p class="text-xs text-slate-700">${cs.slice(0, 4).map(c => `<b>${escapeHtml(c.writer || '친구')}</b> ${escapeHtml(c.text)}`).join(' · ')}${cs.length > 4 ? ` 외 ${cs.length - 4}개` : ''}</p></div>` : '';
+        const comps = incComps && cs.length ? `<div class="bg-rose-50 p-2.5 rounded-xl border border-rose-100"><h5 class="text-xs font-bold text-rose-600 mb-1"><i class="fa-solid fa-heart mr-1"></i>친구들의 칭찬</h5><p class="text-xs text-slate-700">${cs.slice(0, 4).map(c => `<b>${escapeHtml(c.writer || '친구')}</b> ${escapeHtml(c.text)}`).join(' · ')}${cs.length > 4 ? ` 외 ${cs.length - 4}개` : ''}</p></div>` : '';
         const ev = cleanEvalText(it.evaluation);
         return `<div class="print-card bg-white p-5 rounded-2xl border border-slate-200 shadow-md">
 <div class="flex justify-between items-center border-b pb-2 mb-3 gap-2"><div class="min-w-0"><span class="bg-indigo-100 text-indigo-800 text-xs font-bold px-2 py-0.5 rounded-full mr-1">${escapeHtml(it.subject)}</span><b class="text-base text-slate-800">${idx + 1}. ${escapeHtml(it.classTitle)}</b></div><span class="text-xs font-semibold text-slate-400 shrink-0"><i class="fa-regular fa-calendar mr-1"></i>${escapeHtml(formatDisplayDate(it.date))}</span></div>
-<div class="grid grid-cols-1 sm:grid-cols-[55%_1fr] gap-4">
-<div>${photos}</div>
-<div class="ac-text space-y-2.5 min-w-0">
-<div class="bg-slate-50 p-2.5 rounded-xl border border-slate-100"><h4 class="text-xs font-bold text-slate-600 mb-1"><i class="fa-solid fa-quote-left mr-1"></i>학생 소감</h4><p class="text-sm text-slate-700 whitespace-pre-wrap">${escapeHtml(String(it.comment || '').trim() || '소감이 작성되지 않았습니다.')}</p></div>
-<div class="bg-indigo-50/70 p-2.5 rounded-xl border border-indigo-100"><h4 class="text-xs font-bold text-indigo-800 mb-1"><i class="fa-solid fa-pen-nib mr-1"></i>선생님 평어</h4><p class="text-sm text-indigo-950 leading-relaxed">${escapeHtml(ev || '작성된 평어가 없습니다.')}</p></div>
-${comps}
-</div></div></div>`;
+${(() => {
+    const texts = (incComment ? `<div class="bg-slate-50 p-2.5 rounded-xl border border-slate-100"><h4 class="text-xs font-bold text-slate-600 mb-1"><i class="fa-solid fa-quote-left mr-1"></i>학생 소감</h4><p class="text-sm text-slate-700 whitespace-pre-wrap">${escapeHtml(String(it.comment || '').trim() || '소감이 작성되지 않았습니다.')}</p></div>` : '')
+        + (incEval ? `<div class="bg-indigo-50/70 p-2.5 rounded-xl border border-indigo-100"><h4 class="text-xs font-bold text-indigo-800 mb-1"><i class="fa-solid fa-pen-nib mr-1"></i>선생님 평어</h4><p class="text-sm text-indigo-950 leading-relaxed">${escapeHtml(ev || '작성된 평어가 없습니다.')}</p></div>` : '')
+        + comps;
+    // 글을 모두 빼면 사진만 넓게
+    return texts ? `<div class="grid grid-cols-1 sm:grid-cols-[55%_1fr] gap-4"><div>${photos}</div><div class="ac-text space-y-2.5 min-w-0">${texts}</div></div>` : `<div>${photos}</div>`;
+})()}
+</div>`;
     });
     // A4 한 장에 작품 2개씩 (첫 장은 제목과 함께)
     let html = '';
     for (let i = 0; i < cards.length; i += 2) html += `<div class="print-page space-y-5${i === 0 ? ' has-head' : ''}">${i === 0 ? head : ''}${cards.slice(i, i + 2).join('')}</div>`;
     const box = $('archive-modal-content'); box.innerHTML = html; hydrate(box);
-    $('modal-student-archive').classList.remove('hidden');
 }
 function closeStudentArchiveModal() { $('modal-student-archive').classList.add('hidden'); }
 

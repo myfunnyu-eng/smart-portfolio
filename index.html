@@ -882,6 +882,14 @@
             </div>
         </div>
 
+        <!-- 포함할 내용 고르기 (인쇄 시 숨김) -->
+        <div class="no-print shrink-0 flex flex-wrap items-center gap-x-5 gap-y-2 px-5 py-3 border-b bg-indigo-50 text-sm">
+            <span class="font-bold text-indigo-900"><i class="fa-solid fa-list-check mr-1"></i>포함할 내용</span>
+            <label class="flex items-center gap-1.5 text-slate-400 cursor-not-allowed"><input type="checkbox" checked disabled> 작품 사진</label>
+            <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" id="arc-comment" checked onchange="renderArchive()"> 학생 소감</label>
+            <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" id="arc-eval" checked onchange="renderArchive()"> 선생님 평어</label>
+            <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" id="arc-comps" checked onchange="renderArchive()"> 친구 칭찬</label>
+        </div>
         <!-- 본문 구역 (인쇄 시 높이 제한 완해) -->
         <div id="archive-modal-content" class="p-6 overflow-y-auto space-y-5 bg-slate-50 flex-grow">
         </div>
