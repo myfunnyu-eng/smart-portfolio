@@ -279,6 +279,45 @@
   .crayon-footer .btns{display:flex; flex-wrap:wrap; gap:.7rem; justify-content:center; margin-bottom:1rem;}
   .crayon-footer small{opacity:.75;}
 }
+/* ---- 모둠 수업 ---- */
+.mode-btn { border:3px solid #e2e8f0 !important; background:#fff !important; border-radius:16px !important; padding:12px 8px !important; text-align:center; cursor:pointer; color:#334155 !important; }
+.mode-btn i { font-size:1.6rem; display:block; margin-bottom:6px; }
+.mode-btn.on { border-color:#312e81 !important; background:#eef2ff !important; color:#312e81 !important; box-shadow:0 3px 0 #312e81 !important; }
+.grp-btn { background:#312e81 !important; color:#fff !important; border:none !important; }
+.grp-btn:hover { filter:brightness(1.15); }
+.grp-name-chip { color:#1f2937 !important; }
+.gs-chip { display:inline-block; background:#fff !important; border:2px solid #cbd5e1 !important; border-radius:999px; padding:4px 10px; font-size:13px; font-weight:700; cursor:grab; user-select:none; color:#1f2937 !important; }
+.gs-chip.sel { background:#312e81 !important; color:#fff !important; border-color:#312e81 !important; }
+.gs-box.over { outline:4px dashed #312e81; }
+.gs-name { border:none !important; color:#1f2937 !important; }
+#gs-pool.over { outline:4px dashed #312e81; }
+.chat-bubble { background:#fff !important; border:2px solid #e2e8f0 !important; color:#1f2937 !important; }
+.chat-bubble.mine { background:#fef3c7 !important; border-color:#fcd34d !important; }
+#board-stage { position:relative; width:min(100%, calc((100vh - 200px) * 1.6)); margin:0 auto; aspect-ratio:16/10; background:#fff !important; border:3px solid #cbd5e1 !important; border-radius:16px; overflow:hidden; touch-action:none; --k:0.5; }
+#board-stage[data-tool=pen], #board-stage[data-tool=line] { cursor:crosshair; }
+#board-stage[data-tool=text] { cursor:text; }
+#board-stage[data-tool=eraser] { cursor:not-allowed; }
+#board-svg { position:absolute; inset:0; width:100%; height:100%; }
+#board-html { position:absolute; inset:0; pointer-events:none; }
+#board-html .b-item { position:absolute; pointer-events:auto; }
+#board-stage[data-tool=pen] .b-item, #board-stage[data-tool=line] .b-item, #board-stage[data-tool=text] .b-item { pointer-events:none; }
+#board-stage[data-tool=pen] .b-play, #board-stage[data-tool=line] .b-play, #board-stage[data-tool=text] .b-play, #board-stage[data-tool=move] .b-play, #board-stage[data-tool=eraser] .b-play { pointer-events:auto; }
+.b-text { white-space:pre-wrap; word-break:break-word; line-height:1.25; font-weight:700; }
+.b-play { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:calc(var(--k) * 90px); color:#fff !important; background:transparent !important; border:none !important; text-shadow:0 2px 8px rgba(0,0,0,.6); }
+.b-resize { display:none; position:absolute; right:-8px; bottom:-8px; width:18px; height:18px; background:#312e81; border:2px solid #fff; border-radius:50%; cursor:nwse-resize; }
+#board-stage[data-tool=move] .b-item { outline:2px dashed #94a3b8; cursor:move; }
+#board-stage[data-tool=move] .b-resize { display:block; }
+#board-stage[data-tool=move] .b-stroke, #board-stage[data-tool=eraser] .b-stroke { cursor:pointer; }
+#board-stage[data-tool=eraser] .b-item:hover { outline:3px solid #ef4444; }
+#board-stage[data-tool=pen] .b-stroke, #board-stage[data-tool=line] .b-stroke, #board-stage[data-tool=text] .b-stroke { pointer-events:none; }
+.bt-btn { display:inline-flex; flex-direction:column; align-items:center; gap:2px; min-width:48px; padding:6px 8px; border-radius:12px; background:#fff !important; border:2px solid #e2e8f0 !important; color:#334155 !important; font-size:11px; font-weight:700; }
+.bt-btn i { font-size:18px; }
+.bt-btn.on { background:#312e81 !important; color:#fff !important; border-color:#312e81 !important; }
+.bt-color { width:30px; height:30px; border-radius:50%; border:3px solid #e2e8f0 !important; }
+.bt-color.on { border-color:#312e81 !important; transform:scale(1.15); }
+.bt-dot { display:inline-block; border-radius:50%; background:#334155; }
+.bt-btn.on .bt-dot { background:#fff; }
+.bt-sep { width:2px; align-self:stretch; background:#e2e8f0; margin:0 4px; }
 </style>
 
 </head>
@@ -537,6 +576,16 @@
                     <button type="button" onclick="routeTo('dashboard')" class="bg-slate-100 hover:bg-slate-200 text-slate-600 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors"><i class="fa-solid fa-xmark mr-1"></i>닫기</button>
                 </div>
                 <form id="teacher-form" onsubmit="handleTeacherSubmit(event)" class="space-y-6">
+                    <div>
+                        <label class="block text-sm font-semibold mb-2">수업 유형 <span class="text-rose-500">*</span></label>
+                        <input type="hidden" id="t-mode" value="upload">
+                        <div class="grid grid-cols-3 gap-2">
+                            <button type="button" data-mode-btn="t" data-mode="upload" onclick="selectClassMode('upload','t')" class="mode-btn on font-bold text-sm"><i class="fa-solid fa-images"></i>결과물 올리기</button>
+                            <button type="button" data-mode-btn="t" data-mode="chat" onclick="selectClassMode('chat','t')" class="mode-btn font-bold text-sm"><i class="fa-solid fa-comments"></i>모둠 토의</button>
+                            <button type="button" data-mode-btn="t" data-mode="board" onclick="selectClassMode('board','t')" class="mode-btn font-bold text-sm"><i class="fa-solid fa-chalkboard"></i>모둠 발표자료</button>
+                        </div>
+                        <p id="t-mode-hint" class="text-xs text-slate-500 mt-2"></p>
+                    </div>
                     <div><label class="block text-sm font-semibold mb-1">저장할 폴더 선택 <span class="text-rose-500">*</span></label><select id="t-category" class="w-full border-2 border-indigo-200 rounded-xl px-4 py-2.5 bg-slate-50 font-bold text-slate-800"></select></div>
                     <div class="bg-indigo-50/50 p-4 rounded-xl border border-indigo-100">
                         <label class="block text-sm font-bold text-indigo-950 mb-2"><i class="fa-solid fa-book mr-1 text-indigo-600"></i>수업 과목 선택 <span class="text-rose-500">*</span></label>
@@ -664,6 +713,8 @@
                         <div><span class="text-xs font-bold text-purple-600">평가기준</span><p id="detail-eval-criteria" class="text-sm mt-1 text-purple-800 font-semibold"></p></div>
                         </div>
                     </details>
+                    <div id="detail-groups" class="hidden"></div>
+                    <div id="detail-gallery-wrap">
                     <div class="flex justify-between items-center mb-6">
                         <h3 class="text-xl font-bold text-slate-800"><i class="fa-solid fa-images text-indigo-600 mr-2"></i>작품 갤러리 <span id="detail-count" class="text-sm text-emerald-600 ml-2"></span></h3>
                         <div class="flex items-center space-x-3">
@@ -675,6 +726,46 @@
                         </div>
                     </div>
                     <div id="detail-gallery-grid" class="gallery-grid gap-5"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 모둠: 학생이 내 모둠 고르기 -->
+            <div id="view-group-enter" class="view-section hidden max-w-xl mx-auto bg-white rounded-2xl shadow-xl border p-6 sm:p-8">
+                <p id="ge-mode" class="text-xs font-bold text-indigo-600"></p>
+                <h2 id="ge-title" class="text-xl font-bold text-slate-800 mb-4"></h2>
+                <label class="block text-sm font-semibold mb-1">나는 누구인가요?</label>
+                <select id="ge-name" onchange="renderGroupEnterList(getItem())" class="w-full border-2 border-indigo-200 rounded-xl px-4 py-3 text-lg font-bold mb-4"></select>
+                <div id="ge-mine" class="mb-4"></div>
+                <p class="text-xs text-slate-500 mb-2">모둠 목록</p>
+                <div id="ge-groups" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+            </div>
+            <!-- 모둠 방 (채팅 · 보드) -->
+            <div id="view-group" class="view-section hidden">
+                <div class="bg-white rounded-2xl shadow-xl p-3 sm:p-4 mb-3 flex flex-wrap items-center gap-2">
+                    <button onclick="leaveGroupRoom()" class="bg-slate-100 hover:bg-slate-200 text-slate-600 px-3 py-2 rounded-xl text-sm font-bold"><i class="fa-solid fa-arrow-left mr-1"></i>나가기</button>
+                    <span id="gr-chip" class="grp-name-chip font-bold px-3 py-1 rounded-full"></span>
+                    <select id="gr-switch" onchange="openGroupRoom(this.value)" class="border rounded-lg px-2 py-1 text-sm font-bold"></select>
+                    <div class="min-w-0 flex-1"><p id="gr-title" class="font-bold text-slate-800 truncate"></p><p class="text-xs text-slate-500 truncate"><span id="gr-members"></span> · 나: <b id="gr-me"></b></p></div>
+                </div>
+                <div id="gr-chat" class="hidden max-w-3xl mx-auto bg-white rounded-2xl shadow-xl flex flex-col" style="height:calc(100vh - 190px); min-height:420px">
+                    <div id="chat-list" class="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-50 rounded-t-2xl"></div>
+                    <div id="chat-pending" class="hidden px-3 pt-2 flex flex-wrap gap-2 items-center"></div>
+                    <div class="p-3 border-t flex items-end gap-2">
+                        <label class="bt-btn cursor-pointer" title="사진"><i class="fa-solid fa-camera"></i><span>사진</span><input type="file" accept="image/*" class="hidden" onchange="chatPickPhoto(this)"></label>
+                        <button onclick="chatAddLink()" class="bt-btn" title="링크"><i class="fa-solid fa-link"></i><span>링크</span></button>
+                        <textarea id="chat-text" rows="1" maxlength="1000" onkeydown="chatKey(event)" placeholder="모둠 친구들과 이야기해요 (Enter 보내기)" class="flex-1 border-2 rounded-xl px-3 py-2 resize-none"></textarea>
+                        <button id="chat-send" onclick="sendChat()" class="grp-btn font-bold px-4 py-2.5 rounded-xl"><i class="fa-solid fa-paper-plane"></i></button>
+                    </div>
+                </div>
+                <div id="gr-board" class="hidden">
+                    <div id="board-tools" class="bg-white rounded-2xl shadow p-2 mb-2 flex flex-wrap items-center gap-1.5"></div>
+                    <input type="file" id="board-file" accept="image/*" class="hidden" onchange="boardPickPhoto(this)">
+                    <div id="board-stage" data-tool="pen" onpointerdown="boardDown(event)" onpointermove="boardMove(event)" onpointerup="boardUp(event)" onpointercancel="boardUp(event)" ondblclick="boardDbl(event)">
+                        <svg id="board-svg" viewBox="0 0 1600 1000" preserveAspectRatio="none"></svg>
+                        <div id="board-html"></div>
+                    </div>
+                    <p class="text-xs text-slate-500 mt-2">✋ 옮기기: 끌어서 이동, 파란 점으로 크기 · 글은 두 번 눌러 고치기 · 지우개: 지울 것을 누르기</p>
                 </div>
             </div>
 
@@ -861,8 +952,38 @@
         </div>
     </div>
 
+<div id="modal-groups" class="fixed inset-0 bg-slate-900/70 z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-white rounded-2xl max-w-4xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+        <div class="bg-indigo-900 text-white p-4 flex justify-between items-center shrink-0">
+            <h3 class="font-bold"><i class="fa-solid fa-people-group mr-2 text-amber-400"></i>모둠 정하기</h3>
+            <button onclick="closeGroupSetup()" class="text-slate-300 hover:text-white text-2xl px-2"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div class="p-4 overflow-y-auto space-y-3">
+            <div class="flex flex-wrap items-center gap-2">
+                <span class="text-sm font-bold">모둠 수</span><select id="gs-count" onchange="gsSetCount(this.value)" class="border rounded-lg px-2 py-1 text-sm font-bold"></select>
+                <button id="gs-import" onclick="importPraiseGroups()" class="c-mint font-bold px-3 py-1.5 rounded-xl text-sm"><i class="fa-solid fa-seedling mr-1"></i>칭찬밭에서 가져오기</button>
+                <button onclick="gsShuffle()" class="c-lav font-bold px-3 py-1.5 rounded-xl text-sm"><i class="fa-solid fa-shuffle mr-1"></i>무작위로 나누기</button>
+                <button onclick="gsClear()" class="c-butter font-bold px-3 py-1.5 rounded-xl text-sm"><i class="fa-solid fa-broom mr-1"></i>모두 빼기</button>
+            </div>
+            <p class="text-xs text-slate-500">학생 이름을 모둠 상자로 <b>끌어다 놓으세요</b>. 태블릿에서는 이름을 <b>눌러 고른 뒤</b> 모둠 상자를 누르면 옮겨져요. 모둠 이름은 눌러서 바꿀 수 있어요.</p>
+            <div id="gs-pool" ondragover="event.preventDefault();this.classList.add('over')" ondragleave="this.classList.remove('over')" ondrop="this.classList.remove('over');gsPoolDrop(event)" onclick="gsPoolTap()" class="flex flex-wrap gap-1.5 p-3 rounded-2xl bg-slate-50 border-2 border-dashed border-slate-300 min-h-[56px]"></div>
+            <div id="gs-groups" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+        </div>
+        <div class="p-4 border-t flex gap-3 shrink-0">
+            <button onclick="closeGroupSetup()" class="w-1/3 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold py-2.5 rounded-xl">취소</button>
+            <button onclick="saveGroupSetup()" class="w-2/3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 rounded-xl shadow">모둠 저장</button>
+        </div>
+    </div>
+</div>
+<div id="modal-video" class="fixed inset-0 bg-slate-900/90 z-[60] flex items-center justify-center hidden p-4" onclick="if(event.target===this)closeVideo()">
+    <div class="w-full max-w-4xl">
+        <div class="text-right mb-2"><button onclick="closeVideo()" class="text-white text-3xl px-2"><i class="fa-solid fa-xmark"></i></button></div>
+        <div style="aspect-ratio:16/9" class="bg-black rounded-xl overflow-hidden"><iframe id="video-frame" src="about:blank" class="w-full h-full" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe></div>
+    </div>
+</div>
     <script src="config.js"></script>
     <script src="app.js"></script>
+    <script src="group.js"></script>
     <!-- 🎓 학생 개인 포트폴리오 종합 출력/인쇄 모달 -->
 <div id="modal-student-archive" class="fixed inset-0 bg-slate-900/80 z-50 flex items-center justify-center hidden p-4 overflow-y-auto">
     <div class="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl relative overflow-hidden">
@@ -1016,6 +1137,7 @@
             <div><label class="block text-sm font-semibold mb-1">수업 내용</label><textarea id="e-content" rows="3" class="w-full border rounded-xl px-3 py-2"></textarea></div>
             <div><label class="block text-sm font-semibold mb-1">수업 방법</label><input type="text" id="e-method" class="w-full border rounded-xl px-3 py-2"></div>
             <div><label class="block text-sm font-semibold mb-1 text-purple-700">평가 기준</label><textarea id="e-eval-criteria" rows="2" class="w-full border rounded-xl px-3 py-2 text-sm"></textarea></div>
+            <div><label class="block text-sm font-semibold mb-1">수업 유형</label><select id="e-mode" class="border rounded px-3 py-1 text-sm"><option value="upload">결과물 올리기</option><option value="chat">모둠 토의 (채팅)</option><option value="board">모둠 발표자료 (보드)</option></select></div>
             <div><label class="block text-sm font-semibold mb-1">학생 소감</label><select id="e-req-comment" class="border rounded px-3 py-1 text-sm"><option value="true">소감 필수 입력</option><option value="false">소감 선택(생략 가능)</option></select></div>
         </div>
         <div class="p-4 border-t flex gap-3 shrink-0">

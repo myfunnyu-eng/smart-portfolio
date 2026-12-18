@@ -14,5 +14,14 @@ window.PF_CONFIG = {
     messagingSenderId: "589530715430",
     appId: "1:589530715430:web:1df59c2a11556a2e999de7"
   },
-  ownerEmail: ""
+  ownerEmail: "",
+  // 칭찬밭 앱 (모둠 가져오기 — 읽기만 함)
+  praiseFirebase: {
+    apiKey: "AIzaSyCHeLvtGAl4d3kPawGjHZPZcF_kOFuTx2k",
+    authDomain: "praise-class2.firebaseapp.com",
+    projectId: "praise-class2",
+    storageBucket: "praise-class2.firebasestorage.app",
+    messagingSenderId: "11147176102",
+    appId: "1:11147176102:web:36b48eb38a3ebdf6feac67"
+  }
 };

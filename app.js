@@ -424,7 +424,7 @@ function rebuildPortfolios() {
     const list = [];
     classDocs.forEach((c, id) => {
         const subs = (subsBy[id] || []).sort((a, b) => a.createdAt - b.createdAt);
-        list.push({ id, category: c.category || 'general', date: c.date || '', title: c.title || '', subject: c.subject || '', objective: c.objective || '', content: c.content || '', method: c.method || '', evalCriteria: c.evalCriteria || '', reqComment: c.reqComment === 'false' ? 'false' : 'true', teacherPhotos: c.teacherPhotos || [], createdAt: c.createdAt || 0, studentSubmissions: subs });
+        list.push({ id, category: c.category || 'general', date: c.date || '', title: c.title || '', subject: c.subject || '', objective: c.objective || '', content: c.content || '', method: c.method || '', evalCriteria: c.evalCriteria || '', reqComment: c.reqComment === 'false' ? 'false' : 'true', teacherPhotos: c.teacherPhotos || [], createdAt: c.createdAt || 0, mode: c.mode || 'upload', groups: Array.isArray(c.groups) ? c.groups : [], studentSubmissions: subs });
     });
     list.sort((a, b) => String(b.date).localeCompare(String(a.date)) || (b.createdAt - a.createdAt));
     state.portfolios = list;
@@ -442,7 +442,7 @@ async function startStudent() {
     try { snap = await FB.fs.getDoc(FB.fs.doc(FB.db, 'pf_classes', SERVER_CLASS_ID)); } catch (e) { snap = null; }
     if (!snap || !snap.exists()) { gate('수업 정보를 찾을 수 없습니다.\n선생님께 QR 코드를 다시 받아 주세요.'); return; }
     const c = snap.data();
-    const item = { id: SERVER_CLASS_ID, category: 'general', date: c.date || '', title: c.title || '', subject: c.subject || '', objective: c.objective || '', content: c.content || '', method: c.method || '', evalCriteria: c.evalCriteria || '', reqComment: c.reqComment === 'false' ? 'false' : 'true', teacherPhotos: c.teacherPhotos || [], studentSubmissions: [] };
+    const item = { id: SERVER_CLASS_ID, category: 'general', date: c.date || '', title: c.title || '', subject: c.subject || '', objective: c.objective || '', content: c.content || '', method: c.method || '', evalCriteria: c.evalCriteria || '', reqComment: c.reqComment === 'false' ? 'false' : 'true', teacherPhotos: c.teacherPhotos || [], mode: c.mode || 'upload', groups: Array.isArray(c.groups) ? c.groups : [], studentSubmissions: [] };
     state.portfolios = [item];
     $('student-target-title').innerText = '📌 대상 수업: ' + item.title;
     if (item.reqComment === 'false') { $('s-comment').removeAttribute('required'); $('s-comment-label').innerHTML = '소감/의견 <span class="text-slate-400 text-xs font-normal">(선택)</span>'; }
@@ -450,14 +450,16 @@ async function startStudent() {
     try { const rs = await F.getDoc(F.doc(FB.db, 'pf_roster', 'main')); if (rs.exists()) setRoster(rs.data().students); } catch (e) {}
     unsubs.push(F.onSnapshot(F.doc(FB.db, 'pf_classes', SERVER_CLASS_ID), s => {
         if (!s.exists()) return; const d = s.data();
-        Object.assign(item, { title: d.title || '', subject: d.subject || '', objective: d.objective || '', content: d.content || '', method: d.method || '', evalCriteria: d.evalCriteria || '', teacherPhotos: d.teacherPhotos || [] });
+        Object.assign(item, { title: d.title || '', subject: d.subject || '', objective: d.objective || '', content: d.content || '', method: d.method || '', evalCriteria: d.evalCriteria || '', teacherPhotos: d.teacherPhotos || [], mode: d.mode || 'upload', groups: Array.isArray(d.groups) ? d.groups : [] });
         if (state.currentView === 'portfolio-detail') renderDetail();
+        if (state.currentView === 'group-enter') renderGroupEnterList(item);
     }, () => {}));
     unsubs.push(F.onSnapshot(F.collection(FB.db, 'pf_classes', SERVER_CLASS_ID, 'subs'), snap2 => {
         item.studentSubmissions = snap2.docs.map(d => { const s = d.data(); return { id: d.id, name: s.name || '', comment: s.comment || '', photos: s.photos || [], timestamp: s.ts || '', createdAt: s.createdAt || 0, compliments: s.compliments || [], hasPin: !!s.hasPin }; }).sort((a, b) => a.createdAt - b.createdAt);
         if (state.currentView === 'portfolio-detail') { renderGalleryGrid(); refreshOpenLightbox(); }
     }, () => {}));
     gate(null);
+    if (classMode(item) !== 'upload') { studentGroupEnter(item); return; }
     routeTo('student-submit');
 }
 
@@ -467,6 +469,7 @@ function routeTo(viewName) {
     document.querySelectorAll('.view-section').forEach(el => el.classList.add('hidden'));
     ['modal-qr-display', 'modal-qr-fullscreen', 'modal-new-class', 'modal-lightbox', 'modal-edit-sub'].forEach(id => $(id).classList.add('hidden'));
     lightboxSubId = null; closePopMenus(); if (pickResolve) closePickStudent(null);
+    if (viewName !== 'group' && typeof stopRoom === 'function') stopRoom();
     if (viewName !== 'teacher-append') appendFromPC = false;
     state.currentView = viewName;
     uploadFilesBase64 = [];
@@ -482,7 +485,7 @@ function routeTo(viewName) {
         updateInstallUI(); showRosterSettings();
         $('set-gemini-model').value = appSettings.geminiModel || 'gemini-2.5-flash'; $('set-ai-prompt').value = appSettings.aiPrompt; tempBgImage = appSettings.bgImage; renderSettingsCategories();
     }
-    else if (viewName === 'teacher-input') { $('view-teacher-input').classList.remove('hidden'); $('t-date').value = new Date().toISOString().split('T')[0]; selectSubject('국어'); }
+    else if (viewName === 'teacher-input') { $('view-teacher-input').classList.remove('hidden'); $('t-date').value = new Date().toISOString().split('T')[0]; selectSubject('국어'); selectClassMode('upload', 't'); }
     else if (viewName === 'portfolio-detail') {
         $('view-portfolio-detail').classList.remove('hidden');
         const badge = $('mode-badge'), returnBtn = $('btn-return-teacher');
@@ -502,6 +505,8 @@ function routeTo(viewName) {
     }
     else if (viewName === 'student-submit') { $('view-student-submit').classList.remove('hidden'); }
     else if (viewName === 'teacher-append') { $('view-teacher-append').classList.remove('hidden'); }
+    else if (viewName === 'group-enter') { $('view-group-enter').classList.remove('hidden'); }
+    else if (viewName === 'group') { $('view-group').classList.remove('hidden'); }
     window.scrollTo(0, 0);
 }
 function switchToTeacherMode() { if (IS_STUDENT) return; state.isGalleryMode = false; routeTo('portfolio-detail'); }
@@ -565,7 +570,7 @@ function renderDashboard() {
         const firstSub = (item.studentSubmissions || []).find(s => s.photos && s.photos[0]);
         const ref = (item.teacherPhotos && item.teacherPhotos[0]) || (firstSub && firstSub.photos[0]);
         const img = ref ? imgHtml(ref, 'h-40 w-full object-cover') : `<div class="h-40 bg-slate-100 flex items-center justify-center"><i class="fa-solid fa-image text-4xl text-slate-300"></i></div>`;
-        return `<div class="relative bg-white rounded-xl shadow-md border border-slate-100 group transition-all duration-300 hover:shadow-xl hover:-translate-y-1 overflow-hidden"><div class="absolute top-0 left-0 text-white px-3 py-1 rounded-br-xl font-bold text-sm z-10 shadow-sm" style="background-color:${escapeHtml(appSettings.themeColor)}">#${seq}</div><div class="absolute top-0 right-0 text-white px-3 py-1 rounded-bl-xl font-bold text-xs z-10 shadow-sm" style="background-color:${escapeHtml(getCatColor(cat))}">${escapeHtml(getCatName(cat))}</div><div onclick="openClass('${item.id}')" class="cursor-pointer"><div class="relative h-40 overflow-hidden bg-slate-50">${img}</div><div class="p-5"><span class="text-xs font-bold text-slate-400"><i class="fa-regular fa-calendar mr-1"></i>${escapeHtml(formatDisplayDate(item.date))}</span><h3 class="font-bold text-lg text-slate-800 truncate mt-1">${escapeHtml(item.title)}</h3><p class="text-sm font-semibold text-emerald-600 mt-3 bg-emerald-50 inline-block px-2 py-1 rounded-lg"><i class="fa-solid fa-users"></i> 학생 제출: ${countStudents(item)}명</p></div></div><button onclick="deletePortfolio('${item.id}')" class="absolute top-[4.5rem] right-2 bg-rose-500 text-white w-8 h-8 rounded-full shadow opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center hover:bg-rose-600 z-10 hover:scale-110"><i class="fa-solid fa-trash text-sm"></i></button></div>`;
+        return `<div class="relative bg-white rounded-xl shadow-md border border-slate-100 group transition-all duration-300 hover:shadow-xl hover:-translate-y-1 overflow-hidden"><div class="absolute top-0 left-0 text-white px-3 py-1 rounded-br-xl font-bold text-sm z-10 shadow-sm" style="background-color:${escapeHtml(appSettings.themeColor)}">#${seq}</div><div class="absolute top-0 right-0 text-white px-3 py-1 rounded-bl-xl font-bold text-xs z-10 shadow-sm" style="background-color:${escapeHtml(getCatColor(cat))}">${escapeHtml(getCatName(cat))}</div><div onclick="openClass('${item.id}')" class="cursor-pointer"><div class="relative h-40 overflow-hidden bg-slate-50">${img}</div><div class="p-5"><span class="text-xs font-bold text-slate-400"><i class="fa-regular fa-calendar mr-1"></i>${escapeHtml(formatDisplayDate(item.date))}</span><h3 class="font-bold text-lg text-slate-800 truncate mt-1">${escapeHtml(item.title)}</h3>${classMode(item) === 'upload' ? `<p class="text-sm font-semibold text-emerald-600 mt-3 bg-emerald-50 inline-block px-2 py-1 rounded-lg"><i class="fa-solid fa-users"></i> 학생 제출: ${countStudents(item)}명</p>` : `<p class="text-sm font-semibold text-indigo-700 mt-3 bg-indigo-50 inline-block px-2 py-1 rounded-lg"><i class="fa-solid ${MODE_INFO[classMode(item)].icon}"></i> ${MODE_INFO[classMode(item)].name} · 모둠 ${groupList(item).length}개</p>`}</div></div><button onclick="deletePortfolio('${item.id}')" class="absolute top-[4.5rem] right-2 bg-rose-500 text-white w-8 h-8 rounded-full shadow opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center hover:bg-rose-600 z-10 hover:scale-110"><i class="fa-solid fa-trash text-sm"></i></button></div>`;
     }).join('');
     hydrate(list);
 }
@@ -587,14 +592,17 @@ async function handleTeacherSubmit(e) {
     const photos = [...uploadFilesBase64];
     try {
         const F = FB.fs; const cref = F.doc(F.collection(FB.db, 'pf_classes'));
-        await F.setDoc(cref, { category: $('t-category').value, date: $('t-date').value, title, subject, objective: $('t-objective').value || '미입력', content: $('t-content').value || '미입력', method: $('t-method').value || '미입력', evalCriteria: $('t-eval-criteria').value || '', reqComment: $('t-req-comment').value, teacherPhotos: [], createdAt: Date.now() });
+        await F.setDoc(cref, { category: $('t-category').value, date: $('t-date').value, title, subject, objective: $('t-objective').value || '미입력', content: $('t-content').value || '미입력', method: $('t-method').value || '미입력', evalCriteria: $('t-eval-criteria').value || '', reqComment: $('t-req-comment').value, mode: $('t-mode').value || 'upload', groups: [], teacherPhotos: [], createdAt: Date.now() });
         if (photos.length) {
             const refs = await uploadPhotos(cref.id, photos, (i, n) => { btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-2"></i>사진 올리는 중 (${i}/${n})`; });
             await F.updateDoc(cref, { teacherPhotos: refs });
         }
+        const madeMode = $('t-mode').value;
         $('teacher-form').reset();
-        alert('등록 완료!');
-        routeTo('dashboard');
+        if (madeMode !== 'upload') {
+            alert('등록 완료! 이제 학생들을 모둠에 넣어 주세요.');
+            const wait = Date.now(); const go = () => { if (state.portfolios.some(p => p.id === cref.id)) { openClass(cref.id); setTimeout(openGroupSetup, 200); } else if (Date.now() - wait < 4000) setTimeout(go, 200); else routeTo('dashboard'); }; go();
+        } else { alert('등록 완료!'); routeTo('dashboard'); }
     } catch (err) { alert('등록 실패: ' + fbErr(err)); }
     finally { btn.disabled = false; btn.innerHTML = orig; }
 }
@@ -612,6 +620,7 @@ function openEditClassModal() {
     $('e-method').value = item.method === '미입력' ? '' : item.method;
     $('e-eval-criteria').value = item.evalCriteria || '';
     $('e-req-comment').value = item.reqComment === 'false' ? 'false' : 'true';
+    $('e-mode').value = classMode(item);
     $('modal-edit-class').classList.remove('hidden');
 }
 function closeEditClassModal() { $('modal-edit-class').classList.add('hidden'); }
@@ -619,7 +628,7 @@ async function saveClassEdit() {
     const item = getItem(); if (!item) return;
     const subject = $('e-subject').value.trim(); const raw = $('e-title').value.trim();
     if (!raw) { alert('수업 제목을 입력해 주세요.'); return; }
-    const info = { title: subject ? `[${subject}] ${raw}` : raw, subject, date: $('e-date').value, objective: $('e-objective').value.trim() || '미입력', content: $('e-content').value.trim() || '미입력', method: $('e-method').value.trim() || '미입력', evalCriteria: $('e-eval-criteria').value.trim(), reqComment: $('e-req-comment').value };
+    const info = { title: subject ? `[${subject}] ${raw}` : raw, subject, date: $('e-date').value, objective: $('e-objective').value.trim() || '미입력', content: $('e-content').value.trim() || '미입력', method: $('e-method').value.trim() || '미입력', evalCriteria: $('e-eval-criteria').value.trim(), reqComment: $('e-req-comment').value, mode: $('e-mode').value };
     const btn = $('e-save-btn'); btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i>저장 중...';
     try { await FB.fs.updateDoc(FB.fs.doc(FB.db, 'pf_classes', item.id), info); closeEditClassModal(); showToast('수업 정보가 수정되었습니다.'); }
     catch (e) { alert('수정 실패: ' + fbErr(e)); }
@@ -663,7 +672,7 @@ function renderDetail() {
     if ($('btn-qr-main')) $('btn-qr-main').style.backgroundColor = appSettings.themeColor || '#312e81';
     const qrSrc = "https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=4&data=" + encodeURIComponent(BASE_APP_URL + "?view=student_submit&classId=" + encodeURIComponent(item.id));
     if ($('detail-qr') && $('detail-qr').getAttribute('src') !== qrSrc) $('detail-qr').src = qrSrc;
-    renderRosterStatus(item); placeStickyHead();
+    renderRosterStatus(item); placeStickyHead(); renderGroupPanelInDetail(item);
     const catSelect = $('detail-cat-select');
     catSelect.innerHTML = appSettings.categories.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)} ▼</option>`).join('');
     catSelect.value = item.category || 'general'; catSelect.style.backgroundColor = getCatColor(item.category || 'general');
