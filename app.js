@@ -169,8 +169,33 @@ function deletePhotoDocs(refs, owner) {
 }
 
 /* ---------------- 학생 명부 (번호·이름 고정) ---------------- */
-let roster = [], rosterInfo = { grade: '', cls: '' };
-function setRosterInfo(d) { rosterInfo = { grade: String((d && d.grade) || ''), cls: String((d && d.cls) || '') }; }
+let roster = [], rosterInfo = { grade: '', cls: '', state: 'open', closedLabel: '' };
+function setRosterInfo(d) {
+    rosterInfo = { grade: String((d && d.grade) || ''), cls: String((d && d.cls) || ''), state: (d && d.state) || 'open', closedLabel: String((d && d.closedLabel) || '') };
+    renderRosterLinkBanner();
+}
+/* 학년도 마감: 백업 파일을 받고 pf_roster/main.state = waiting. 통합앱이 새 명부를 보내면 명부가 통째로 바뀌고 state = open */
+function renderRosterLinkBanner() {
+    let b = document.getElementById('roster-link-banner');
+    const show = rosterInfo.state === 'waiting' && !IS_STUDENT && !!state.user;
+    if (!show) { if (b) b.remove(); } else {
+        if (!b) { b = document.createElement('div'); b.id = 'roster-link-banner'; b.className = 'sticky top-0 z-50 bg-indigo-700 text-white text-sm font-bold text-center px-4 py-2'; document.body.insertBefore(b, document.body.firstChild); }
+        b.innerText = '🔒 「' + rosterInfo.closedLabel + '」 마감됨 · 통합앱에서 새 명부를 보내면 학생 명부가 새 반으로 바뀝니다. (작품은 수업 날짜로 학년도가 나뉘어 그대로 남습니다)';
+    }
+    const st = document.getElementById('roster-link-state');
+    if (st) st.innerText = rosterInfo.state === 'waiting' ? '🔒 「' + rosterInfo.closedLabel + '」 마감됨 — 통합앱의 새 명부를 기다리는 중' : '';
+}
+async function closeSchoolYear() {
+    const d = new Date(), def = (d.getMonth() < 2 ? d.getFullYear() - 1 : d.getFullYear()) + '학년도';
+    const label = (prompt('마감할 학년도 이름을 확인해 주세요.\n\n마감하면\n① 지금까지의 수업·작품·평어를 백업 파일로 PC에 받습니다. (사진 원본은 클라우드에 그대로 있습니다)\n② 통합앱에서 새 명부를 보낼 때까지 기다리고, 보내면 학생 명부가 새 반으로 바뀝니다.', def) || '').trim();
+    if (!label) return;
+    try {
+        exportBackup();
+        await FB.fs.setDoc(FB.fs.doc(FB.db, 'pf_roster', 'main'), { state: 'waiting', closedLabel: label, closedAt: Date.now() }, { merge: true });
+        setRosterInfo(Object.assign({}, rosterInfo, { state: 'waiting', closedLabel: label }));
+        alert('✅ 「' + label + '」을 마감했습니다. 백업 파일을 확인해 주세요.\n이제 통합앱에서 새 학년도 명부를 [보내기] 하면 학생 명부가 바뀝니다.');
+    } catch (e) { alert('마감하지 못했습니다: ' + fbErr(e)); }
+}
 function rosterLabel(s) { return s.no + '번 ' + s.name; }
 function setRoster(list) {
     roster = (Array.isArray(list) ? list : []).filter(s => s && String(s.name || '').trim()).map(s => ({ no: Number(s.no) || 0, name: String(s.name).trim() })).sort((a, b) => a.no - b.no);
@@ -225,6 +250,7 @@ function parseRosterText(t) {
 function showRosterSettings() {
     $('set-roster').value = rosterToText(); $('set-grade').value = rosterInfo.grade; $('set-cls').value = rosterInfo.cls;
     $('roster-count').innerText = roster.length ? `(현재 ${roster.length}명)` : '(비어 있음)';
+    renderRosterLinkBanner();
 }
 async function saveRoster() {
     const { out, bad } = parseRosterText($('set-roster').value);

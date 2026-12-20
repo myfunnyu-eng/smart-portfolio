@@ -558,6 +558,8 @@
                         <p class="text-xs text-slate-500 mb-3">구글 시트 버전에서 [파이어베이스용 내보내기]로 받은 파일을 가져오거나, 지금 자료를 백업 파일로 내려받습니다.</p>
                         <label id="btn-import" class="inline-block cursor-pointer bg-blue-600 text-white px-4 py-2 rounded-lg text-sm font-bold shadow hover:bg-blue-700"><i class="fa-solid fa-file-import mr-1"></i>내보내기 파일 가져오기<input type="file" accept=".json,application/json" class="hidden" onchange="importBackup(this)"></label>
                         <button onclick="exportBackup()" class="ml-2 bg-slate-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow hover:bg-slate-800"><i class="fa-solid fa-download mr-1"></i>백업 내려받기</button>
+                        <button onclick="closeSchoolYear()" class="ml-2 bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow hover:bg-indigo-800" title="백업 파일을 받고, 통합앱이 새 학년도 명부를 보낼 때까지 기다립니다"><i class="fa-solid fa-lock mr-1"></i>학년도 마감</button>
+                        <p id="roster-link-state" class="text-xs font-bold text-indigo-700 mt-2"></p>
                     </div>
                     <div class="bg-slate-50 p-6 rounded-xl border border-slate-200 shadow-inner flex items-center justify-between">
                         <div><h3 class="font-bold text-slate-800"><i class="fa-solid fa-user-shield mr-2"></i>로그인 계정</h3><p id="account-email" class="text-sm text-slate-500 mt-1"></p></div>
