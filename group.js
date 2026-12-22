@@ -145,7 +145,9 @@ async function importPraiseGroups() {
             if (prov.setCustomParameters) prov.setCustomParameters(want ? { login_hint: want } : { prompt: 'select_account' });
             await p.auM.signInWithPopup(p.auth, prov);
         }
-        const s = await p.fsM.getDoc(p.fsM.doc(p.db, 'classroom', 'groups'));
+        // 칭찬밭을 ver2 로 교체했으면 ver2 의 모둠을 읽음
+        const act = await p.fsM.getDoc(p.fsM.doc(p.db, 'classroom', 'active'));
+        const s = await p.fsM.getDoc(p.fsM.doc(p.db, 'classroom', act.exists() && act.data().use === 'v2' ? 'groups-v2' : 'groups'));
         const list = s.exists() ? (s.data().groups || []) : [];
         if (!list.length) { alert('칭찬밭에 저장된 모둠이 없습니다.\n칭찬밭 → 자리 바꾸기 → [👥 모둠 정하기]에서 모둠을 만들고 [💾 모둠 저장]을 눌러 주세요.'); return; }
         // 칭찬밭 이름(김철수) → 명부 이름표(6번 김철수)
