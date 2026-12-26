@@ -8,7 +8,8 @@
  *      pf_classes/{수업}/subs/{제출}    학생 제출물 (이름, 소감, 사진, 칭찬)
  *      pf_classes/{수업}/evals/{제출}   교사 평어 (교사만 — 학생 화면에는 절대 내려가지 않음)
  *      pf_classes/{수업}/pins/{제출}    학생 수정용 비밀번호(해시) — 학생 화면으로는 읽을 수 없음
- *      pf_roster/main                   학생 명부 (번호·이름만 — 학생 제출 화면의 선택 목록)
+ *      pf_classes/{수업}/roster/main    그 수업의 학생 명부 (번호·이름만 — QR의 수업 번호를 알아야 읽을 수 있음)
+ *      pf_roster/main                   전체 학생 명부 원본 (교사만)
  *      pf_photos/{사진}                 사진 (압축한 JPEG)
  *  - 사진 값: "fs:<사진ID>" (파이어베이스) 또는 "https://..." (예전 구글 드라이브 사진)
  * ===================================================================== */
@@ -195,6 +196,31 @@ async function closeSchoolYear() {
         setRosterInfo(Object.assign({}, rosterInfo, { state: 'waiting', closedLabel: label }));
         alert('✅ 「' + label + '」을 마감했습니다. 백업 파일을 확인해 주세요.\n이제 통합앱에서 새 학년도 명부를 [보내기] 하면 학생 명부가 바뀝니다.');
     } catch (e) { alert('마감하지 못했습니다: ' + fbErr(e)); }
+}
+/* 전체 명부(교사만 읽음)를 수업마다 넣어 둠 → 학생은 QR에 든 수업 번호가 있어야 이름 목록을 볼 수 있음.
+   수업 문서의 rosterAt 으로 옛 명부인지 알아냄. 학년도 마감 전에 만든 수업에는 새 반 명부를 넣지 않음 */
+let rosterSrc = null, rosterSyncing = false, rosterSyncFailed = false;
+function classesNeedingRoster(classes, src) {
+    return [...classes].filter(([, c]) => (Number(c.rosterAt) || 0) < src.at && (Number(c.createdAt) || 0) > src.closedAt).map(([id]) => id);
+}
+async function syncClassRosters() {
+    if (IS_STUDENT || !rosterSrc || !gotClasses || rosterSyncing || rosterSyncFailed) return;
+    const src = rosterSrc, ids = classesNeedingRoster(classDocs, src);
+    if (!ids.length) return;
+    rosterSyncing = true;
+    try {
+        const F = FB.fs;
+        for (let i = 0; i < ids.length; i += 200) {
+            const b = F.writeBatch(FB.db);
+            ids.slice(i, i + 200).forEach(id => {
+                b.set(F.doc(FB.db, 'pf_classes', id, 'roster', 'main'), { students: src.students, at: src.at });
+                b.update(F.doc(FB.db, 'pf_classes', id), { rosterAt: src.at });
+            });
+            await b.commit();
+        }
+    } catch (e) { rosterSyncFailed = true; console.error(e); showToast('수업에 학생 명부를 넣지 못했습니다. 새로고침해 주세요.'); }
+    rosterSyncing = false;
+    syncClassRosters(); // 저장하는 사이 새로 생긴 수업·바뀐 명부
 }
 function rosterLabel(s) { return s.no + '번 ' + s.name; }
 function setRoster(list) {
@@ -412,11 +438,19 @@ async function startTeacher(user) {
     if ($('account-email')) $('account-email').innerText = user.email;
     unsubs.push(FB.fs.onSnapshot(FB.fs.doc(FB.db, 'pf_roster', 'main'), s => { setRosterInfo(s.exists() ? s.data() : null); setRoster(s.exists() ? s.data().students : []); if (state.currentView === 'settings') showRosterSettings(); }, () => {}));
 
+    // 서버에서 확인된 최신 명부만 수업에 넣음 (기기에 저장된 옛 명부로 덮어쓰지 않도록)
+    unsubs.push(FB.fs.onSnapshot(FB.fs.doc(FB.db, 'pf_roster', 'main'), { includeMetadataChanges: true }, s => {
+        if (!s.exists() || s.metadata.fromCache || s.metadata.hasPendingWrites) return;
+        const d = s.data();
+        rosterSrc = { students: (Array.isArray(d.students) ? d.students : []).filter(x => x && String(x.name || '').trim()).map(x => ({ no: Number(x.no) || 0, name: String(x.name).trim() })), at: Number(d.updatedAt) || 1, closedAt: Number(d.closedAt) || 0 };
+        syncClassRosters();
+    }, () => {}));
+
     await new Promise((resolve, reject) => {
         const ready = () => { if (gotClasses && gotSubs && gotEvals) resolve(); };
         const F = FB.fs;
         unsubs.push(F.onSnapshot(F.collection(FB.db, 'pf_classes'), snap => {
-            classDocs = new Map(snap.docs.map(d => [d.id, d.data()])); gotClasses = true; ready(); scheduleRebuild();
+            classDocs = new Map(snap.docs.map(d => [d.id, d.data()])); gotClasses = true; ready(); scheduleRebuild(); syncClassRosters();
         }, reject));
         unsubs.push(F.onSnapshot(F.collectionGroup(FB.db, 'subs'), snap => {
             subDocs = new Map(snap.docs.map(d => [d.id, { ...d.data(), _cid: d.ref.parent.parent.id }])); gotSubs = true; ready(); scheduleRebuild();
@@ -473,7 +507,7 @@ async function startStudent() {
     $('student-target-title').innerText = '📌 대상 수업: ' + item.title;
     if (item.reqComment === 'false') { $('s-comment').removeAttribute('required'); $('s-comment-label').innerHTML = '소감/의견 <span class="text-slate-400 text-xs font-normal">(선택)</span>'; }
     const F = FB.fs;
-    try { const rs = await F.getDoc(F.doc(FB.db, 'pf_roster', 'main')); if (rs.exists()) setRoster(rs.data().students); } catch (e) {}
+    try { const rs = await F.getDoc(F.doc(FB.db, 'pf_classes', SERVER_CLASS_ID, 'roster', 'main')); if (rs.exists()) setRoster(rs.data().students); } catch (e) {}
     unsubs.push(F.onSnapshot(F.doc(FB.db, 'pf_classes', SERVER_CLASS_ID), s => {
         if (!s.exists()) return; const d = s.data();
         Object.assign(item, { title: d.title || '', subject: d.subject || '', objective: d.objective || '', content: d.content || '', method: d.method || '', evalCriteria: d.evalCriteria || '', teacherPhotos: d.teacherPhotos || [], mode: d.mode || 'upload', groups: Array.isArray(d.groups) ? d.groups : [] });
@@ -677,7 +711,7 @@ async function deletePortfolio(id) {
     try {
         const F = FB.fs;
         const photoSnap = await F.getDocs(F.query(F.collection(FB.db, 'pf_photos'), F.where('cid', '==', id)));
-        const refs = [];
+        const refs = [F.doc(FB.db, 'pf_classes', id, 'roster', 'main')];
         (item.studentSubmissions || []).forEach(s => { refs.push(F.doc(FB.db, 'pf_classes', id, 'subs', s.id)); refs.push(F.doc(FB.db, 'pf_classes', id, 'evals', s.id)); refs.push(pinRef(id, s.id)); });
         photoSnap.docs.forEach(d => refs.push(d.ref));
         for (let i = 0; i < refs.length; i += 400) { const b = F.writeBatch(FB.db); refs.slice(i, i + 400).forEach(r => b.delete(r)); await b.commit(); }
