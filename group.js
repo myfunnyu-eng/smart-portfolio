@@ -273,6 +273,7 @@ async function sendChat() {
     const item = getItem(); if (!item || !roomG) return;
     const text = $('chat-text').value.trim().slice(0, 1000);
     if (!text && !chatPending.photo && !chatPending.link) return;
+    if (IS_STUDENT && isClosed(item)) { alert('마감되어 더 쓸 수 없어요.'); return; }
     const btn = $('chat-send'); btn.disabled = true;
     try {
         let photo = '';
@@ -293,6 +294,19 @@ async function deleteChat(id) {
 const BW = 1600, BH = 1000; // 보드 논리 크기 (화면 크기와 관계없이 같은 자리에 보이게)
 const BOARD_COLORS = ['#111827', '#ef4444', '#f59e0b', '#10b981', '#3b82f6', '#8b5cf6', '#ec4899', '#ffffff'];
 const BOARD_SIZES = [{ pen: 4, font: 28, label: '가늘게' }, { pen: 8, font: 40, label: '보통' }, { pen: 16, font: 64, label: '굵게' }];
+// 학생은 로그인이 없으므로, 이 기기에만 있는 비밀 열쇠로 '내가 올린 것'을 증명함 (서버에는 읽을 수 없는 자물쇠 bkeys 로 저장)
+let bDev = ''; try { bDev = localStorage.getItem('pf_bdev') || ''; if (!bDev) { bDev = randHex(16); localStorage.setItem('pf_bdev', bDev); } } catch (e) { bDev = bDev || randHex(16); }
+function bRef(col, id) { return FB.fs.doc(FB.db, 'pf_classes', getItem().id, col, id); }
+function bKey(id) { return sha256Hex('pf-board|' + bDev + '|' + roomMe + '|' + id); }
+function notMine(it) { return IS_STUDENT && !!it && it.by !== roomMe; }
+function bErr(e, what) { return isClosed(getItem()) ? '마감되어 더 고칠 수 없어요.' : IS_STUDENT && /permission|not-found/i.test((e && e.code || '') + (e && e.message)) ? `내가 이 기기에서 올린 것만 ${what} 수 있어요.\n필요하면 선생님께 부탁해 주세요.` : fbErr(e); }
+// 내 것 고치기·지우기: 자물쇠 확인과 함께 한 번에 저장
+async function ownWrite(id, change) {
+    const b = FB.fs.writeBatch(FB.db);
+    if (IS_STUDENT) b.update(bRef('bkeys', id), await keyProof(await bKey(id)));
+    if (change) b.update(bRef('board', id), change); else { b.delete(bRef('board', id)); if (!IS_STUDENT) b.delete(bRef('bkeys', id)); }
+    await b.commit();
+}
 let bItems = [], bTool = 'pen', bColor = '#111827', bSize = 1, bDraw = null, bDrag = null;
 function startBoard(item, g) {
     const F = FB.fs; bItems = []; renderBoardTools(); renderBoard();
@@ -348,9 +362,11 @@ function boardDown(ev) {
     const itemEl = ev.target.closest('[data-id]');
     if (ev.target.closest('.b-play')) return;
     if (bTool === 'eraser') { if (itemEl) deleteBoardItem(itemEl.dataset.id); return; }
+    if (IS_STUDENT && isClosed(getItem())) { showToast('마감되어 더 고칠 수 없어요.'); return; }
     if (bTool === 'move') {
         if (!itemEl) return;
         const it = bItems.find(x => x.id === itemEl.dataset.id); if (!it) return;
+        if (it.pts && notMine(it)) { showToast(it.by + ' 친구가 그린 선이에요.'); return; }
         bDrag = { it, el: itemEl, start: p, resize: !!ev.target.dataset.resize, orig: JSON.parse(JSON.stringify(it)) };
         try { stage.setPointerCapture(ev.pointerId); } catch (e) {} ev.preventDefault(); return;
     }
@@ -368,9 +384,9 @@ function boardMove(ev) {
     }
     if (bDrag) {
         const p = bPoint(ev), dx = p.x - bDrag.start.x, dy = p.y - bDrag.start.y, o = bDrag.orig, it = bDrag.it;
-        if (bDrag.resize) it.w = Math.max(80, (o.w || 300) + dx);
+        if (bDrag.resize) it.w = Math.min(BW, Math.max(80, (o.w || 300) + dx));
         else if (o.pts) it.pts = o.pts.map((v, i) => v + (i % 2 ? dy : dx));
-        else { it.x = o.x + dx; it.y = o.y + dy; }
+        else { it.x = Math.max(-40, Math.min(BW - 60, o.x + dx)); it.y = Math.max(-20, Math.min(BH - 40, o.y + dy)); }
         renderBoard();
     }
 }
@@ -385,7 +401,7 @@ async function boardUp() {
     if (bDrag) {
         const { it, orig } = bDrag; bDrag = null;
         const ch = {}; ['x', 'y', 'w', 'pts'].forEach(k => { if (JSON.stringify(it[k]) !== JSON.stringify(orig[k]) && it[k] !== undefined) ch[k] = it[k]; });
-        if (Object.keys(ch).length) { try { await FB.fs.updateDoc(FB.fs.doc(FB.db, 'pf_classes', getItem().id, 'board', it.id), ch); } catch (e) { alert('옮기지 못했습니다: ' + fbErr(e)); } }
+        if (Object.keys(ch).length) { try { if (ch.pts) await ownWrite(it.id, ch); else await FB.fs.updateDoc(bRef('board', it.id), ch); } catch (e) { Object.assign(it, orig); alert('옮기지 못했습니다: ' + bErr(e, '옮길')); } }
         renderBoard();
     }
 }
@@ -393,13 +409,18 @@ function boardDbl(ev) {
     if (bTool !== 'move') return;
     const el = ev.target.closest('[data-id]'); if (!el) return;
     const it = bItems.find(x => x.id === el.dataset.id); if (!it || it.t !== 'text') return;
+    if (notMine(it)) { showToast(it.by + ' 친구가 쓴 글이에요. 옮기기만 할 수 있어요.'); return; }
     const t = prompt('글을 고쳐 주세요.', it.text || ''); if (t === null) return;
-    FB.fs.updateDoc(FB.fs.doc(FB.db, 'pf_classes', getItem().id, 'board', it.id), { text: t.slice(0, 1000) }).catch(e => alert(fbErr(e)));
+    ownWrite(it.id, { text: t.slice(0, 1000) }).catch(e => alert(bErr(e, '고칠')));
 }
 function drawTemp() { const t = $('board-temp'); t.setAttribute('d', ptsToPath(bDraw.pts)); t.setAttribute('stroke', bColor); t.setAttribute('stroke-width', BOARD_SIZES[bSize].pen); }
 async function addBoardItem(d) {
-    try { await FB.fs.setDoc(FB.fs.doc(FB.fs.collection(FB.db, 'pf_classes', getItem().id, 'board')), { g: roomG.id, by: roomMe.slice(0, 40), at: Date.now(), ...d }); }
-    catch (e) { alert('보드에 올리지 못했습니다: ' + fbErr(e)); }
+    try {
+        const ref = FB.fs.doc(FB.fs.collection(FB.db, 'pf_classes', getItem().id, 'board')), b = FB.fs.writeBatch(FB.db);
+        b.set(ref, { g: roomG.id, by: roomMe.slice(0, 40), at: Date.now(), ...d });
+        if (IS_STUDENT) b.set(bRef('bkeys', ref.id), { p: await bKey(ref.id) });
+        await b.commit();
+    } catch (e) { alert('보드에 올리지 못했습니다: ' + (isClosed(getItem()) ? '마감되었어요.' : fbErr(e))); }
 }
 function addBoardText(p) {
     const t = prompt('보드에 쓸 글을 넣어 주세요.'); if (!t || !t.trim()) return;
@@ -419,10 +440,11 @@ function addBoardVideo() {
     addBoardItem({ t: 'video', x: 520 + Math.round(Math.random() * 80), y: 300 + Math.round(Math.random() * 80), w: 480, url: u.slice(0, 500) });
 }
 async function deleteBoardItem(id) {
-    try { await FB.fs.deleteDoc(FB.fs.doc(FB.db, 'pf_classes', getItem().id, 'board', id)); } catch (e) { alert('지우지 못했습니다: ' + fbErr(e)); }
+    const it = bItems.find(x => x.id === id);
+    if (notMine(it)) { showToast(it.by + ' 친구가 올린 것이라 지울 수 없어요.'); return; }
+    try { await ownWrite(id, null); } catch (e) { alert('지우지 못했습니다: ' + bErr(e, '지울')); }
 }
 async function clearBoard() {
     if (!bItems.length || !confirm(`${roomG.name} 보드를 모두 지울까요? 되돌릴 수 없습니다.`)) return;
-    const b = FB.fs.writeBatch(FB.db); bItems.forEach(i => b.delete(FB.fs.doc(FB.db, 'pf_classes', getItem().id, 'board', i.id)));
-    try { await b.commit(); } catch (e) { alert('지우기 실패: ' + fbErr(e)); }
+    try { const all = bItems.slice(); for (let i = 0; i < all.length; i += 200) { const b = FB.fs.writeBatch(FB.db); all.slice(i, i + 200).forEach(x => { b.delete(bRef('board', x.id)); b.delete(bRef('bkeys', x.id)); }); await b.commit(); } } catch (e) { alert('지우기 실패: ' + fbErr(e)); }
 }

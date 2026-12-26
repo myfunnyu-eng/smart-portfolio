@@ -70,6 +70,16 @@ async function pinHash(pin) {
     return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 function pinRef(cid, sid) { return FB.fs.doc(FB.db, 'pf_classes', cid, 'pins', sid); }
+// 비밀번호를 안다는 증거: 매번 새 숫자(n)와 섞은 값(t)을 보냄 → 지난 증거를 다시 쓸 수 없음
+function randHex(n) { return Array.from(crypto.getRandomValues(new Uint8Array(n))).map(b => b.toString(16).padStart(2, '0')).join(''); }
+async function sha256Hex(s) { return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))).map(b => b.toString(16).padStart(2, '0')).join(''); }
+async function keyProof(h) { const n = randHex(12); return { p: h, n, t: await sha256Hex(h + n), at: FB.fs.serverTimestamp() }; }
+// QR은 외부 사이트를 거치지 않고 이 앱 안에서 그림 (qrcode.js)
+const qrCache = new Map();
+function qrData(url) {
+    if (!qrCache.has(url)) { const q = qrcode(0, 'M'); q.addData(url); q.make(); qrCache.set(url, 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(q.createSvgTag({ cellSize: 12, margin: 36 }))); }
+    return qrCache.get(url);
+}
 function showToast(msg) {
     const t = $('toast-message'), tt = $('toast-text'); if (!t || !tt) return;
     tt.innerText = msg; t.classList.remove('hidden');
@@ -484,7 +494,7 @@ function rebuildPortfolios() {
     const list = [];
     classDocs.forEach((c, id) => {
         const subs = (subsBy[id] || []).sort((a, b) => a.createdAt - b.createdAt);
-        list.push({ id, category: c.category || 'general', date: c.date || '', title: c.title || '', subject: c.subject || '', objective: c.objective || '', content: c.content || '', method: c.method || '', evalCriteria: c.evalCriteria || '', reqComment: c.reqComment === 'false' ? 'false' : 'true', teacherPhotos: c.teacherPhotos || [], createdAt: c.createdAt || 0, mode: c.mode || 'upload', groups: Array.isArray(c.groups) ? c.groups : [], studentSubmissions: subs });
+        list.push({ id, category: c.category || 'general', date: c.date || '', title: c.title || '', subject: c.subject || '', objective: c.objective || '', content: c.content || '', method: c.method || '', evalCriteria: c.evalCriteria || '', reqComment: c.reqComment === 'false' ? 'false' : 'true', teacherPhotos: c.teacherPhotos || [], createdAt: c.createdAt || 0, mode: c.mode || 'upload', closeAt: Number(c.closeAt) || 0, groups: Array.isArray(c.groups) ? c.groups : [], studentSubmissions: subs });
     });
     list.sort((a, b) => String(b.date).localeCompare(String(a.date)) || (b.createdAt - a.createdAt));
     state.portfolios = list;
@@ -502,7 +512,7 @@ async function startStudent() {
     try { snap = await FB.fs.getDoc(FB.fs.doc(FB.db, 'pf_classes', SERVER_CLASS_ID)); } catch (e) { snap = null; }
     if (!snap || !snap.exists()) { gate('수업 정보를 찾을 수 없습니다.\n선생님께 QR 코드를 다시 받아 주세요.'); return; }
     const c = snap.data();
-    const item = { id: SERVER_CLASS_ID, category: 'general', date: c.date || '', title: c.title || '', subject: c.subject || '', objective: c.objective || '', content: c.content || '', method: c.method || '', evalCriteria: c.evalCriteria || '', reqComment: c.reqComment === 'false' ? 'false' : 'true', teacherPhotos: c.teacherPhotos || [], mode: c.mode || 'upload', groups: Array.isArray(c.groups) ? c.groups : [], studentSubmissions: [] };
+    const item = { id: SERVER_CLASS_ID, category: 'general', date: c.date || '', title: c.title || '', subject: c.subject || '', objective: c.objective || '', content: c.content || '', method: c.method || '', evalCriteria: c.evalCriteria || '', reqComment: c.reqComment === 'false' ? 'false' : 'true', teacherPhotos: c.teacherPhotos || [], mode: c.mode || 'upload', closeAt: Number(c.closeAt) || 0, groups: Array.isArray(c.groups) ? c.groups : [], studentSubmissions: [] };
     state.portfolios = [item];
     $('student-target-title').innerText = '📌 대상 수업: ' + item.title;
     if (item.reqComment === 'false') { $('s-comment').removeAttribute('required'); $('s-comment-label').innerHTML = '소감/의견 <span class="text-slate-400 text-xs font-normal">(선택)</span>'; }
@@ -510,17 +520,110 @@ async function startStudent() {
     try { const rs = await F.getDoc(F.doc(FB.db, 'pf_classes', SERVER_CLASS_ID, 'roster', 'main')); if (rs.exists()) setRoster(rs.data().students); } catch (e) {}
     unsubs.push(F.onSnapshot(F.doc(FB.db, 'pf_classes', SERVER_CLASS_ID), s => {
         if (!s.exists()) return; const d = s.data();
-        Object.assign(item, { title: d.title || '', subject: d.subject || '', objective: d.objective || '', content: d.content || '', method: d.method || '', evalCriteria: d.evalCriteria || '', teacherPhotos: d.teacherPhotos || [], mode: d.mode || 'upload', groups: Array.isArray(d.groups) ? d.groups : [] });
+        Object.assign(item, { title: d.title || '', subject: d.subject || '', objective: d.objective || '', content: d.content || '', method: d.method || '', evalCriteria: d.evalCriteria || '', teacherPhotos: d.teacherPhotos || [], mode: d.mode || 'upload', closeAt: Number(d.closeAt) || 0, groups: Array.isArray(d.groups) ? d.groups : [] });
         if (state.currentView === 'portfolio-detail') renderDetail();
         if (state.currentView === 'group-enter') renderGroupEnterList(item);
+        studentCloseUI(item);
     }, () => {}));
     unsubs.push(F.onSnapshot(F.collection(FB.db, 'pf_classes', SERVER_CLASS_ID, 'subs'), snap2 => {
         item.studentSubmissions = snap2.docs.map(d => { const s = d.data(); return { id: d.id, name: s.name || '', comment: s.comment || '', photos: s.photos || [], timestamp: s.ts || '', createdAt: s.createdAt || 0, compliments: s.compliments || [], hasPin: !!s.hasPin }; }).sort((a, b) => a.createdAt - b.createdAt);
         if (state.currentView === 'portfolio-detail') { renderGalleryGrid(); refreshOpenLightbox(); }
     }, () => {}));
     gate(null);
+    studentCloseUI(item);
     if (classMode(item) !== 'upload') { studentGroupEnter(item); return; }
     routeTo('student-submit');
+}
+
+/* ---------------- ⏰ 제출 마감 (선생님이 켜고 끔 — 마감 뒤에는 보안 규칙도 막음) ---------------- */
+function isClosed(item) { return !!(item && item.closeAt > 0 && Date.now() >= item.closeAt); }
+function closeText(at) {
+    const d = new Date(at), n = new Date(), hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    return d.toDateString() === n.toDateString() ? '오늘 ' + hm : `${d.getMonth() + 1}월 ${d.getDate()}일 ${hm}`;
+}
+function renderClose(item) {
+    const b = $('btn-close-label'); if (!b || !item) return;
+    b.innerText = !item.closeAt ? '마감 없음' : isClosed(item) ? '제출 마감됨' : closeText(item.closeAt) + ' 마감';
+    $('btn-close').style.color = isClosed(item) ? '#be123c' : item.closeAt ? '#4338ca' : '';
+}
+async function setCloseAt(at) {
+    const item = getItem(); if (!item) return; closePopMenus();
+    try {
+        await FB.fs.updateDoc(FB.fs.doc(FB.db, 'pf_classes', item.id), { closeAt: at }); item.closeAt = at; renderClose(item);
+        showToast(!at ? '마감을 풀었습니다. 다시 제출할 수 있어요.' : at <= Date.now() ? '제출을 마감했습니다.' : closeText(at) + '에 자동으로 마감됩니다.');
+    } catch (e) { alert('마감 설정 실패: ' + fbErr(e)); }
+}
+function setCloseCustom() { const v = $('close-custom').value, at = v ? new Date(v).getTime() : 0; if (!at) { alert('마감할 날짜와 시각을 골라 주세요.'); return; } setCloseAt(at); }
+function openCloseMenu(ev) {
+    const d = new Date(getItem().closeAt || Date.now() + 40 * 60000); d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+    $('close-custom').value = d.toISOString().slice(0, 16); togglePopMenu(ev, 'menu-close');
+}
+// 수업 등록 화면: 고른 값을 다음 수업에도 기억
+function initCloseForm() {
+    let s = {}; try { s = JSON.parse(localStorage.getItem('pf_close_default') || '{}'); } catch (e) {}
+    $('t-close').value = s.on ? 'on' : ''; $('t-close-time').value = s.time || '14:30'; $('t-close-time').classList.toggle('hidden', !s.on);
+}
+function formCloseAt() {
+    const on = $('t-close').value === 'on', time = $('t-close-time').value || '14:30';
+    try { localStorage.setItem('pf_close_default', JSON.stringify({ on, time })); } catch (e) {}
+    return on && $('t-date').value ? new Date($('t-date').value + 'T' + time).getTime() || 0 : 0;
+}
+function studentCloseUI(item) {
+    if (!IS_STUDENT || !item) return;
+    const c = isClosed(item), done = !$('student-done').classList.contains('hidden');
+    $('student-closed').classList.toggle('hidden', !c || done);
+    $('student-form-wrap').classList.toggle('hidden', c || done);
+    $('student-close-note').innerText = item.closeAt && !c ? '⏰ ' + closeText(item.closeAt) + '까지 낼 수 있어요' : '';
+}
+setInterval(() => { const it = getItem(); if (!it || !it.closeAt) return; if (IS_STUDENT) studentCloseUI(it); else if (state.currentView === 'portfolio-detail') renderClose(it); }, 5000);
+
+/* ---------------- 📥 작품 사진 한 번에 내려받기 (ZIP) ---------------- */
+const CRC_T = (() => { const t = new Uint32Array(256); for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[i] = c >>> 0; } return t; })();
+function crc32(u) { let c = 0xFFFFFFFF; for (let i = 0; i < u.length; i++) c = CRC_T[(c ^ u[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function makeZip(files) { // [{name, data:Uint8Array}] — 사진은 이미 압축되어 있어 그대로 묶음
+    const enc = new TextEncoder(), parts = [], cen = []; let off = 0;
+    const now = new Date(), dt = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate(), tm = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+    files.forEach(f => {
+        const nm = enc.encode(f.name), crc = crc32(f.data), n = f.data.length;
+        const h = new DataView(new ArrayBuffer(30)); [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x800, 2], [8, 0, 2], [10, tm, 2], [12, dt, 2], [14, crc, 4], [18, n, 4], [22, n, 4], [26, nm.length, 2], [28, 0, 2]].forEach(([o, v, s]) => s === 4 ? h.setUint32(o, v, true) : h.setUint16(o, v, true));
+        const c = new DataView(new ArrayBuffer(46)); [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x800, 2], [10, 0, 2], [12, tm, 2], [14, dt, 2], [16, crc, 4], [20, n, 4], [24, n, 4], [28, nm.length, 2], [42, off, 4]].forEach(([o, v, s]) => s === 4 ? c.setUint32(o, v, true) : c.setUint16(o, v, true));
+        parts.push(h.buffer, nm, f.data); cen.push(c.buffer, nm); off += 30 + nm.length + n;
+    });
+    const size = cen.reduce((s, x) => s + x.byteLength, 0), e = new DataView(new ArrayBuffer(22));
+    [[0, 0x06054b50, 4], [8, files.length, 2], [10, files.length, 2], [12, size, 4], [16, off, 4]].forEach(([o, v, s]) => s === 4 ? e.setUint32(o, v, true) : e.setUint16(o, v, true));
+    return new Blob([...parts, ...cen, e.buffer], { type: 'application/zip' });
+}
+let zipBusy = false;
+async function downloadClassPhotos() {
+    const item = getItem(); if (!item || zipBusy) return;
+    const safe = s => String(s || '').replace(/[\\/:*?"<>|\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || '이름 없음';
+    const jobs = [], used = {};
+    const push = (who, ref) => { const k = safe(who); used[k] = (used[k] || 0) + 1; jobs.push({ base: k + '_' + used[k], ref }); };
+    (item.studentSubmissions || []).slice().sort((a, b) => String(a.name).localeCompare(String(b.name), 'ko', { numeric: true })).forEach(s => (s.photos || []).forEach(p => push(String(s.name).replace(/^(\d)번/, '0$1번'), p)));
+    (item.teacherPhotos || []).forEach(p => push('선생님 사진', p));
+    if (!jobs.length) { alert('내려받을 사진이 없습니다.'); return; }
+    zipBusy = true;
+    try {
+        const files = [], missed = [];
+        for (let i = 0; i < jobs.length; i += 6) {
+            showToast(`사진 모으는 중 (${Math.min(i + 6, jobs.length)}/${jobs.length})`);
+            await Promise.all(jobs.slice(i, i + 6).map(async j => {
+                let d = isFsRef(j.ref) ? await getPhoto(String(j.ref).slice(3)) : null;
+                const m = /^data:image\/(\w+);base64,(.+)$/.exec(d || '');
+                if (!m) { if (isFsRef(j.ref)) photoCache.delete(String(j.ref).slice(3)); missed.push(j.base + (isFsRef(j.ref) ? '' : '  ' + j.ref)); return; }
+                const bin = atob(m[2]), u = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) u[k] = bin.charCodeAt(k);
+                files.push({ name: j.base + '.' + (m[1] === 'jpeg' ? 'jpg' : m[1]), data: u });
+            }));
+        }
+        files.sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }));
+        const notes = (item.studentSubmissions || []).filter(s => String(s.comment || '').trim()).map(s => s.name + '\r\n' + s.comment.trim().replace(/\r?\n/g, '\r\n'));
+        if (notes.length) files.push({ name: '소감 모음.txt', data: new TextEncoder().encode('\ufeff' + notes.join('\r\n\r\n')) });
+        if (missed.length) files.push({ name: '받지 못한 사진.txt', data: new TextEncoder().encode('\ufeff' + missed.join('\r\n')) });
+        const a = document.createElement('a'); a.href = URL.createObjectURL(makeZip(files)); a.download = safe(formatDisplayDate(item.date) + ' ' + item.title) + '.zip'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+        if (missed.length) alert(`사진 ${jobs.length - missed.length}장을 내려받았습니다.\n${missed.length}장은 받지 못했습니다. 압축 파일 안의 [받지 못한 사진.txt]를 확인해 주세요.`);
+        else showToast(`사진 ${jobs.length}장을 내려받았습니다.`);
+    } catch (e) { alert('내려받기 실패: ' + fbErr(e)); }
+    finally { zipBusy = false; }
 }
 
 /* ---------------- 화면 이동 ---------------- */
@@ -545,7 +648,7 @@ function routeTo(viewName) {
         updateInstallUI(); showRosterSettings();
         $('set-gemini-model').value = appSettings.geminiModel || 'gemini-2.5-flash'; $('set-ai-prompt').value = appSettings.aiPrompt; tempBgImage = appSettings.bgImage; renderSettingsCategories();
     }
-    else if (viewName === 'teacher-input') { $('view-teacher-input').classList.remove('hidden'); $('t-date').value = new Date().toISOString().split('T')[0]; selectSubject('국어'); selectClassMode('upload', 't'); }
+    else if (viewName === 'teacher-input') { $('view-teacher-input').classList.remove('hidden'); $('t-date').value = new Date().toISOString().split('T')[0]; selectSubject('국어'); selectClassMode('upload', 't'); initCloseForm(); }
     else if (viewName === 'portfolio-detail') {
         $('view-portfolio-detail').classList.remove('hidden');
         const badge = $('mode-badge'), returnBtn = $('btn-return-teacher');
@@ -639,7 +742,7 @@ function openClass(id) { state.selectedClassId = id; state.isGalleryMode = false
 function openNewClassModal() { $('modal-new-class').classList.remove('hidden'); $('teacher-mobile-qr-panel').classList.add('hidden'); $('teacher-mobile-qr-close-btn').classList.remove('hidden'); }
 function closeNewClassModal() { $('modal-new-class').classList.add('hidden'); }
 function startTeacherFormDirect() { closeNewClassModal(); routeTo('teacher-input'); }
-function showTeacherMobileQR() { $('teacher-qr-img').src = "https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=" + encodeURIComponent(BASE_APP_URL + "?view=teacher_input"); $('teacher-mobile-qr-panel').classList.remove('hidden'); $('teacher-mobile-qr-close-btn').classList.add('hidden'); }
+function showTeacherMobileQR() { $('teacher-qr-img').src = qrData(BASE_APP_URL + "?view=teacher_input"); $('teacher-mobile-qr-panel').classList.remove('hidden'); $('teacher-mobile-qr-close-btn').classList.add('hidden'); }
 
 /* ---------------- 수업 등록 · 수정 · 삭제 ---------------- */
 async function handleTeacherSubmit(e) {
@@ -652,7 +755,7 @@ async function handleTeacherSubmit(e) {
     const photos = [...uploadFilesBase64];
     try {
         const F = FB.fs; const cref = F.doc(F.collection(FB.db, 'pf_classes'));
-        await F.setDoc(cref, { category: $('t-category').value, date: $('t-date').value, title, subject, objective: $('t-objective').value || '미입력', content: $('t-content').value || '미입력', method: $('t-method').value || '미입력', evalCriteria: $('t-eval-criteria').value || '', reqComment: $('t-req-comment').value, mode: $('t-mode').value || 'upload', groups: [], teacherPhotos: [], createdAt: Date.now() });
+        await F.setDoc(cref, { closeAt: formCloseAt(), category: $('t-category').value, date: $('t-date').value, title, subject, objective: $('t-objective').value || '미입력', content: $('t-content').value || '미입력', method: $('t-method').value || '미입력', evalCriteria: $('t-eval-criteria').value || '', reqComment: $('t-req-comment').value, mode: $('t-mode').value || 'upload', groups: [], teacherPhotos: [], createdAt: Date.now() });
         if (photos.length) {
             const refs = await uploadPhotos(cref.id, photos, (i, n) => { btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-2"></i>사진 올리는 중 (${i}/${n})`; });
             await F.updateDoc(cref, { teacherPhotos: refs });
@@ -714,6 +817,7 @@ async function deletePortfolio(id) {
         const refs = [F.doc(FB.db, 'pf_classes', id, 'roster', 'main')];
         (item.studentSubmissions || []).forEach(s => { refs.push(F.doc(FB.db, 'pf_classes', id, 'subs', s.id)); refs.push(F.doc(FB.db, 'pf_classes', id, 'evals', s.id)); refs.push(pinRef(id, s.id)); });
         photoSnap.docs.forEach(d => refs.push(d.ref));
+        for (const c of ['chat', 'board', 'bkeys']) (await F.getDocs(F.collection(FB.db, 'pf_classes', id, c))).docs.forEach(d => refs.push(d.ref));
         for (let i = 0; i < refs.length; i += 400) { const b = F.writeBatch(FB.db); refs.slice(i, i + 400).forEach(r => b.delete(r)); await b.commit(); }
         await F.deleteDoc(F.doc(FB.db, 'pf_classes', id));
         showToast('삭제되었습니다.');
@@ -730,9 +834,9 @@ function syncStudentData() { rebuildPortfolios(); renderDetail(); showToast('실
 function renderDetail() {
     const item = getItem(); if (!item) return;
     if ($('btn-qr-main')) $('btn-qr-main').style.backgroundColor = appSettings.themeColor || '#312e81';
-    const qrSrc = "https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=4&data=" + encodeURIComponent(BASE_APP_URL + "?view=student_submit&classId=" + encodeURIComponent(item.id));
+    const qrSrc = qrData(BASE_APP_URL + "?view=student_submit&classId=" + encodeURIComponent(item.id));
     if ($('detail-qr') && $('detail-qr').getAttribute('src') !== qrSrc) $('detail-qr').src = qrSrc;
-    renderRosterStatus(item); placeStickyHead(); renderGroupPanelInDetail(item);
+    renderClose(item); renderRosterStatus(item); placeStickyHead(); renderGroupPanelInDetail(item);
     const catSelect = $('detail-cat-select');
     catSelect.innerHTML = appSettings.categories.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)} ▼</option>`).join('');
     catSelect.value = item.category || 'general'; catSelect.style.backgroundColor = getCatColor(item.category || 'general');
@@ -933,6 +1037,7 @@ function editSubFromCard(event, gIdx) {
 function openSubEditModal() {
     const st = findSub(getItem(), lightboxSubId); if (!st) return;
     const isStudent = !isTeacherDevice();
+    if (isStudent && isClosed(getItem())) { alert('제출이 마감되어 고칠 수 없어요.\n선생님께 말씀드려 주세요.'); return; }
     if (isStudent && !st.hasPin) { alert('이 작품은 비밀번호 없이 올려서 직접 고칠 수 없어요.\n선생님께 수정을 부탁해 주세요.'); return; }
     $('sub-edit-title').innerText = isStudent ? '내 작품 수정하기' : '이름·소감 수정 (선생님)';
     $('sub-edit-name').value = String(st.name || '');
@@ -981,7 +1086,7 @@ async function saveSubEdit() {
         const newData = editPhotos.filter(p => p.data);
         const h = isStudent ? await pinHash(pin) : '';
         // 새 사진이 있으면: 학생은 비밀번호부터 확인(틀리면 사진을 올리지 않음) → 사진 올리기
-        if (isStudent && newData.length) await F.updateDoc(pinRef(item.id, st.id), { p: h, t: h, at: F.serverTimestamp() });
+        if (isStudent && newData.length) await F.updateDoc(pinRef(item.id, st.id), await keyProof(h));
         let up = [];
         if (newData.length) up = await uploadPhotos(item.id, newData.map(p => p.data), (i, n) => { btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i>사진 보내는 중 (${i}/${n})`; });
         let k = 0; const photos = editPhotos.map(p => p.ref || up[k++]);
@@ -989,7 +1094,7 @@ async function saveSubEdit() {
         if (isStudent) {
             // 비밀번호가 맞을 때만 보안 규칙이 함께 저장을 허락합니다 (비밀번호 문서 + 작품을 한 번에 저장)
             const b = F.writeBatch(FB.db);
-            b.update(pinRef(item.id, st.id), { p: h, t: h, at: F.serverTimestamp() });
+            b.update(pinRef(item.id, st.id), await keyProof(h));
             b.update(sref, { name, comment, photos, editedAt: Date.now() });
             await b.commit();
         } else {
@@ -1067,7 +1172,8 @@ async function submitCompliment() {
 
 /* ---------------- 학생 제출 · 교사 사진 추가 ---------------- */
 async function handleStudentSubmit(e) {
-    e.preventDefault(); if (uploadFilesBase64.length === 0) { alert("사진 필수!"); return; }
+    e.preventDefault(); if (isClosed(getItem())) { studentCloseUI(getItem()); alert('제출이 마감되었어요.'); return; }
+    if (uploadFilesBase64.length === 0) { alert("사진 필수!"); return; }
     const name = getStudentName(); if (!name) { alert(roster.length ? '내 번호와 이름을 골라 주세요.' : '이름을 적어 주세요.'); return; }
     const pin = String($('s-pin').value || '').trim();
     if (pin && !/^[0-9]{4}$/.test(pin)) { alert('수정용 비밀번호는 숫자 4자리로 적어 주세요. (적지 않아도 제출할 수 있어요)'); return; }
@@ -1086,12 +1192,12 @@ async function handleStudentSubmit(e) {
         await b.commit();
         uploadFilesBase64 = []; studentFriends = [];
         $('student-form-wrap').classList.add('hidden'); $('student-done').classList.remove('hidden');
-    } catch (err) { alert("전송 실패: " + fbErr(err)); }
+    } catch (err) { alert(isClosed(getItem()) ? '보내는 동안 마감 시각이 지나 제출하지 못했어요. 선생님께 말씀드려 주세요.' : "전송 실패: " + fbErr(err)); }
     finally { btn.innerHTML = '결과물 제출하기'; btn.disabled = false; }
 }
 function studentSubmitAgain() {
     $('student-form').reset(); $('s-preview-container').innerHTML = ''; studentFriends = []; renderStudentNameSelect();
-    $('student-form-wrap').classList.remove('hidden'); $('student-done').classList.add('hidden');
+    $('student-form-wrap').classList.remove('hidden'); $('student-done').classList.add('hidden'); studentCloseUI(getItem());
     state.isGalleryMode = false; routeTo('student-submit');
 }
 async function handleTeacherAppendSubmit(e) {
@@ -1289,14 +1395,14 @@ function openQRModal(type) {
     }
     routeTo('portfolio-detail');
     const targetUrl = BASE_APP_URL + "?view=" + viewName + "&classId=" + encodeURIComponent(item.id);
-    $('qr-modal-img').src = "https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=" + encodeURIComponent(targetUrl);
+    $('qr-modal-img').src = qrData(targetUrl);
     qrModalTitle = { sub: type === 'teacher' ? '📷 선생님 사진 추가' : [formatDisplayDate(item.date), item.subject].filter(Boolean).join(' · ') + ' — QR을 찍어 작품을 올리고 감상해요', title: item.title || '' };
     $('qr-modal-url').innerText = targetUrl;
     $('modal-qr-display').classList.remove('hidden');
 }
 /* ---------------- 🔳 QR 모아보기: 1년 동안 만든 수업의 학생 QR을 한 화면에 ---------------- */
 function studentQRUrl(id) { return BASE_APP_URL + "?view=student_submit&classId=" + encodeURIComponent(id); }
-function qrImg(url, size) { return "https://api.qrserver.com/v1/create-qr-code/?size=" + size + "x" + size + "&margin=6&data=" + encodeURIComponent(url); }
+function qrImg(url, size) { return qrData(url); }
 function openQRBook() {
     const years = Array.from(new Set(state.portfolios.map(p => extractYear(p.date)).filter(Boolean))).sort().reverse();
     const sel = $('qrbook-year'), cur = sel.value || (years.includes(String(new Date().getFullYear())) ? String(new Date().getFullYear()) : 'all');

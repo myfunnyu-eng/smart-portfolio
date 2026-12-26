@@ -618,6 +618,7 @@
                     <div class="flex items-center space-x-3 bg-emerald-50 p-4 rounded-xl border border-emerald-100">
                         <label class="block text-sm font-semibold text-emerald-800">학생 제출 시 소감 작성 여부 설정:</label>
                         <select id="t-req-comment" class="border rounded px-3 py-1 text-sm font-bold text-emerald-700 bg-white shadow-sm outline-none"><option value="true">소감 필수 입력</option><option value="false">소감 선택(생략 가능)</option></select>
+                        <select id="t-close" onchange="$('t-close-time').classList.toggle('hidden', !this.value)" class="border rounded px-3 py-1 text-sm font-bold text-indigo-700 bg-white shadow-sm outline-none"><option value="">제출 마감 없음</option><option value="on">수업 날 이 시각에 자동 마감</option></select><input id="t-close-time" type="time" value="14:30" class="hidden border rounded px-2 py-1 text-sm bg-white">
                     </div>
                     <div>
                         <label class="block text-sm font-semibold mb-1">현장 사진 등록</label>
@@ -661,6 +662,7 @@
                                     <button onclick="togglePopMenu(event, 'menu-more')" title="더보기" class="w-8 h-8 rounded-full text-slate-500 hover:bg-slate-100 hover:text-slate-900"><i class="fa-solid fa-ellipsis"></i></button>
                                     <div id="menu-more" class="pop-menu hidden absolute z-30 mt-2 w-60 bg-white border border-slate-200 rounded-xl shadow-xl py-1 text-sm right-0">
                                         <button onclick="closePopMenus(); openEditClassModal()" class="w-full text-left px-4 py-2.5 hover:bg-slate-50 flex items-center gap-2"><i class="fa-solid fa-pen-to-square w-4 text-slate-500"></i>수업 정보 수정</button>
+                                        <button onclick="closePopMenus(); downloadClassPhotos()" class="w-full text-left px-4 py-2.5 hover:bg-slate-50 flex items-center gap-2"><i class="fa-solid fa-download w-4 text-slate-500"></i><span>작품 사진 한 번에 내려받기 <span class="block text-xs text-slate-400">학생 이름으로 정리한 압축 파일</span></span></button>
                                         <button onclick="closePopMenus(); deleteCurrentClass()" class="w-full text-left px-4 py-2.5 hover:bg-slate-50 flex items-center gap-2 text-rose-600"><i class="fa-solid fa-trash w-4"></i>수업 삭제</button>
                                     </div>
                                 </div>
@@ -669,6 +671,15 @@
                             <div class="flex flex-wrap items-center gap-2 mt-auto">
                                 <button id="btn-qr-main" onclick="openQRModal('student')" class="teacher-only text-white font-bold px-4 py-1.5 rounded-lg text-sm shadow hover:opacity-90" style="background-color:#312e81"><i class="fa-solid fa-qrcode mr-1.5"></i>학생 QR 크게</button>
                                 <button onclick="switchToStudentGallery()" class="admin-only bg-white border border-slate-300 text-slate-700 font-bold px-3 py-1.5 rounded-lg text-sm hover:bg-slate-50 hover:border-slate-400 transition-colors"><i class="fa-solid fa-tv mr-1.5 text-slate-500"></i>TV 감상모드</button>
+                                <div class="admin-only relative">
+                                    <button id="btn-close" onclick="openCloseMenu(event)" class="bg-white border border-slate-300 text-slate-700 font-bold px-3 py-1.5 rounded-lg text-sm hover:bg-slate-50 hover:border-slate-400 transition-colors"><i class="fa-regular fa-clock mr-1.5"></i><span id="btn-close-label">마감 없음</span><i class="fa-solid fa-chevron-down ml-1.5 text-xs text-slate-400"></i></button>
+                                    <div id="menu-close" class="pop-menu hidden absolute z-30 mt-2 w-64 bg-white border border-slate-200 rounded-xl shadow-xl py-1 text-sm left-0">
+                                        <button onclick="setCloseAt(Date.now() + 40 * 60000)" class="w-full text-left px-4 py-2.5 hover:bg-slate-50">40분 뒤 자동 마감</button>
+                                        <button onclick="setCloseAt(Date.now())" class="w-full text-left px-4 py-2.5 hover:bg-slate-50">지금 마감</button>
+                                        <button onclick="setCloseAt(0)" class="w-full text-left px-4 py-2.5 hover:bg-slate-50">마감 풀기 (계속 받기)</button>
+                                        <div class="border-t mt-1 px-4 py-3"><label class="block text-xs font-bold text-slate-500 mb-1">시각 정하기</label><input id="close-custom" type="datetime-local" class="w-full border rounded-lg px-2 py-1.5 mb-2"><button onclick="setCloseCustom()" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 rounded-lg">이 시각에 자동 마감</button></div>
+                                    </div>
+                                </div>
                                 <button id="btn-student-submit-again" onclick="studentSubmitAgain()" class="hidden bg-emerald-600 text-white font-bold px-4 py-1.5 rounded-lg text-sm shadow hover:bg-emerald-700"><i class="fa-solid fa-upload mr-1.5"></i>작품 제출하러 가기</button>
                                 <span class="admin-only w-px h-6 bg-slate-200 mx-1"></span>
                                 <div class="admin-only relative">
@@ -767,7 +778,7 @@
                         <svg id="board-svg" viewBox="0 0 1600 1000" preserveAspectRatio="none"></svg>
                         <div id="board-html"></div>
                     </div>
-                    <p class="text-xs text-slate-500 mt-2">✋ 옮기기: 끌어서 이동, 파란 점으로 크기 · 글은 두 번 눌러 고치기 · 지우개: 지울 것을 누르기</p>
+                    <p class="text-xs text-slate-500 mt-2">✋ 옮기기: 끌어서 이동, 파란 점으로 크기 · 글은 두 번 눌러 고치기 · 지우개: 내가 올린 것만 지울 수 있어요 (선생님은 모두)</p>
                 </div>
             </div>
 
@@ -784,6 +795,13 @@
                     <p class="mt-2 text-slate-500">결과물이 성공적으로 전송되었습니다.</p>
                     <button type="button" onclick="switchToStudentGallery()" class="mt-6 w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-6 py-3.5 rounded-xl shadow"><i class="fa-solid fa-tv mr-2"></i>우리반 갤러리 감상하기</button>
                     <button type="button" onclick="studentSubmitAgain()" class="mt-3 w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-6 py-3 rounded-xl text-sm">한 번 더 제출하기</button>
+                </div>
+                <p id="student-close-note" class="text-center text-sm font-bold text-rose-600 -mt-2 mb-4"></p>
+                <div id="student-closed" class="hidden text-center py-12">
+                    <i class="fa-regular fa-clock text-5xl text-slate-400 mb-4"></i>
+                    <h2 class="text-xl font-bold">제출이 마감되었어요</h2>
+                    <p class="mt-2 text-slate-500 break-keep">아직 내지 못했다면 선생님께 말씀드려 주세요.</p>
+                    <button type="button" onclick="switchToStudentGallery()" class="mt-6 w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-6 py-3.5 rounded-xl shadow"><i class="fa-solid fa-tv mr-2"></i>우리반 갤러리 감상하기</button>
                 </div>
                 <div id="student-form-wrap">
                 <form id="student-form" onsubmit="handleStudentSubmit(event)" class="space-y-5">
@@ -984,6 +1002,7 @@
     </div>
 </div>
     <script src="config.js"></script>
+    <script src="qrcode.js"></script>
     <script src="app.js"></script>
     <script src="group.js"></script>
     <!-- 🎓 학생 개인 포트폴리오 종합 출력/인쇄 모달 -->
